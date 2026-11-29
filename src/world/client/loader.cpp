@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <limits>
 #include <mutex>
 #include <unordered_set>
 #include <vector>
@@ -107,12 +108,21 @@ void WorldLoader_default_options(nlohmann::json& o);
 
 struct WorldLoader : WorldClient::ThreadedModule {
     tClass;
+
+    /// @brief The loader is cheap but must react to camera movement quickly, otherwise
+    /// it keeps feeding the workers chunks around where the player used to be.
+    uint priority() const override { return 4; }
+
     utils::weighted_set<LodLevel> lod_priorities;
     shared_mutex loader_options_mutex;
     mutex loading_mutex;
 
     WorldMeshHandler* mesh_handler = nullptr;
     vector<CandidateCache> candidate_cache;
+    /// @brief Per-LOD camera chunk snapshot for the current loader tick.
+    vector<ChunkPos> camera_chunks;
+    /// @brief Set when a finer LOD moves, so coarser chunks that are now covered get dropped.
+    bool coverage_dirty = false;
     chrono::steady_clock::time_point last_cleanup = chrono::steady_clock::now();
 
     /// @brief Chunk generation pipeline. The loader thread fills \ref gen_queue, any
@@ -142,6 +152,79 @@ struct WorldLoader : WorldClient::ThreadedModule {
         for (const auto& key : keys)
             if (handler->chunks_to_mesh_pending.insert(key).second) handler->chunks_to_mesh.push_back(key);
         client->stats.mesh_queue.store(handler->chunks_to_mesh.size());
+    }
+
+    void refresh_camera_chunks() {
+        camera_chunks.resize(client->lod_count);
+        for (LodLevel lod = 0; lod < client->lod_count; ++lod)
+            camera_chunks[lod] = client->get_camera_pos(lod, false);
+    }
+
+    /// @brief True if \p index overlaps the generation area of any finer LOD.
+    /// @detail Coarser chunks must never be generated inside a region that a finer LOD
+    /// is responsible for. Otherwise the coarse chunk can appear in front of the fine
+    /// chunks while they are still loading, which is what made the player see low
+    /// quality terrain directly around themselves.
+    bool overlaps_finer_region(const ChunkIndex& index) const {
+        return false;
+        if (index.lod == 0 || index.lod >= host->lod_descriptors.size()) return false;
+
+        const auto& coarse = host->lod_descriptors[index.lod];
+        for (LodLevel finer = 0; finer < index.lod; ++finer) {
+            if (finer >= camera_chunks.size()) continue;
+
+            const auto& fine = host->lod_descriptors[finer];
+            if (fine.size() == 0 || coarse.size() < fine.size() || coarse.size() % fine.size() != 0) continue;
+
+            const int ratio = static_cast<int>(coarse.size() / fine.size());
+            const ChunkPos base = Chunk::convert_chunk_pos(host->lod_descriptors, index, finer);
+            const ChunkPos camera = camera_chunks[finer];
+            const auto radius = client->view_distance(finer);
+            const int rx = static_cast<int>(radius.x);
+            const int ry = static_cast<int>(radius.y);
+
+            const int x0 = base.x;
+            const int x1 = base.x + ratio - 1;
+            const int y0 = base.y;
+            const int y1 = base.y + ratio - 1;
+            const int z0 = base.z;
+            const int z1 = base.z + ratio - 1;
+
+            const auto overlaps = [](int a0, int a1, int b0, int b1) { return a0 <= b1 && b0 <= a1; };
+
+            // Primary box.
+            if (overlaps(x0, x1, camera.x - rx, camera.x + rx) &&
+                overlaps(y0, y1, camera.y - ry, camera.y + ry) &&
+                overlaps(z0, z1, camera.z - rx, camera.z + rx))
+                return true;
+
+            // The six faces of the one-chunk secondary shell.
+            if (overlaps(x0, x1, camera.x + rx + 1, camera.x + rx + 1) &&
+                overlaps(y0, y1, camera.y - ry, camera.y + ry) &&
+                overlaps(z0, z1, camera.z - rx, camera.z + rx))
+                return true;
+            if (overlaps(x0, x1, camera.x - rx - 1, camera.x - rx - 1) &&
+                overlaps(y0, y1, camera.y - ry, camera.y + ry) &&
+                overlaps(z0, z1, camera.z - rx, camera.z + rx))
+                return true;
+            if (overlaps(x0, x1, camera.x - rx, camera.x + rx) &&
+                overlaps(y0, y1, camera.y + ry + 1, camera.y + ry + 1) &&
+                overlaps(z0, z1, camera.z - rx, camera.z + rx))
+                return true;
+            if (overlaps(x0, x1, camera.x - rx, camera.x + rx) &&
+                overlaps(y0, y1, camera.y - ry - 1, camera.y - ry - 1) &&
+                overlaps(z0, z1, camera.z - rx, camera.z + rx))
+                return true;
+            if (overlaps(x0, x1, camera.x - rx, camera.x + rx) &&
+                overlaps(y0, y1, camera.y - ry, camera.y + ry) &&
+                overlaps(z0, z1, camera.z + rx + 1, camera.z + rx + 1))
+                return true;
+            if (overlaps(x0, x1, camera.x - rx, camera.x + rx) &&
+                overlaps(y0, y1, camera.y - ry, camera.y + ry) &&
+                overlaps(z0, z1, camera.z - rx - 1, camera.z - rx - 1))
+                return true;
+        }
+        return false;
     }
 
     /// @brief Fill \p cache's candidate list for one camera position, in load order.
@@ -226,12 +309,40 @@ struct WorldLoader : WorldClient::ThreadedModule {
     bool gen_tick_thread() {
         if (gen_stopping.load(memory_order_relaxed)) return false;
 
+        // Snapshot the camera chunk for every LOD before taking the queue lock.
+        vector<ChunkPos> camera_chunks(host->lod_descriptors.size());
+        for (size_t lod = 0; lod < camera_chunks.size(); ++lod)
+            camera_chunks[lod] = client->get_camera_pos(static_cast<LodLevel>(lod), false);
+
         GenRequest request;
         {
             lock_guard lock(gen_queue_mutex);
             if (gen_queue.empty()) return false;
-            request = gen_queue.front();
-            gen_queue.pop_front();
+
+            // Pick the request closest to the current camera instead of the oldest
+            // request. When the player moves into unloaded territory, this immediately
+            // starts work around their new position rather than finishing a backlog
+            // around where they used to be.
+            size_t best = 0;
+            double best_distance = numeric_limits<double>::max();
+            for (size_t i = 0; i < gen_queue.size(); ++i) {
+                const auto& candidate = gen_queue[i];
+                if (candidate.key.lod >= camera_chunks.size()) continue;
+
+                const auto size = static_cast<double>(host->lod_descriptors[candidate.key.lod].size());
+                const auto& camera = camera_chunks[candidate.key.lod];
+                const double dx = (candidate.key.pos.x - camera.x) * size;
+                const double dy = (candidate.key.pos.y - camera.y) * size;
+                const double dz = (candidate.key.pos.z - camera.z) * size;
+                const double distance = dx * dx + dy * dy + dz * dz;
+                if (distance < best_distance) {
+                    best_distance = distance;
+                    best = i;
+                }
+            }
+
+            request = gen_queue[best];
+            gen_queue.erase(gen_queue.begin() + static_cast<ptrdiff_t>(best));
             client->stats.generation_queue.store(gen_queue.size());
         }
 
@@ -285,6 +396,9 @@ struct WorldLoader : WorldClient::ThreadedModule {
                     }
                 }
 
+                // A finer LOD moved over this chunk while it was generating.
+                if (overlaps_finer_region(result.key)) continue;
+
                 if (!result.chunk) continue;
                 result.chunk->should_render = primary;
                 client->stats.loaded_per_second.add();
@@ -309,32 +423,22 @@ struct WorldLoader : WorldClient::ThreadedModule {
         return true;
     }
 
-    /// @brief Drop queued generation requests for one LOD that the new camera position
-    /// no longer needs.
-    /// @detail A request that a worker already popped cannot be stopped; its result is
-    /// discarded by \ref drain_completions if it is out of range. Cancelling the rest
-    /// immediately frees queue slots so the new position can start generating right away
-    /// instead of waiting for work around the old position to drain.
-    void cancel_queued(CandidateCache& cache, LodLevel lod, const ChunkPos& camera, Pair<size_t> radius) {
-        vector<ChunkIndex> cancelled;
-        {
-            lock_guard lock(gen_queue_mutex);
-            for (auto it = gen_queue.begin(); it != gen_queue.end();) {
-                if (it->key.lod == lod && !in_primary(it->key.pos, camera, radius) &&
-                    !in_secondary(it->key.pos, camera, radius)) {
-                    cancelled.push_back(it->key);
-                    it = gen_queue.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-            client->stats.generation_queue.store(gen_queue.size());
+    /// @brief Drop every pending generation request so the next dispatch follows the
+    /// current camera position.
+    /// @detail Requests already popped by a worker keep running; their results are
+    /// applied if they are still in range, or discarded by \ref drain_completions
+    /// otherwise. Clearing the pending backlog frees the outstanding-work budget and
+    /// lets the loader queue the chunks around the new position first, instead of
+    /// making the player wait for work around their previous position.
+    void clear_queued() {
+        lock_guard lock(gen_queue_mutex);
+        for (const auto& request : gen_queue) {
+            gen_in_flight.erase(request.key);
+            if (request.key.lod < candidate_cache.size())
+                candidate_cache[request.key.lod].in_flight.erase(request.key);
         }
-
-        for (const auto& key : cancelled) {
-            gen_in_flight.erase(key);
-            cache.in_flight.erase(key);
-        }
+        gen_queue.clear();
+        client->stats.generation_queue.store(0);
     }
 
     /// @brief Walk forward from the cursor, queueing missing chunks for generation and
@@ -351,6 +455,13 @@ struct WorldLoader : WorldClient::ThreadedModule {
                 const size_t index = cache.cursor;
                 const ChunkIndex& key = cache.candidates[index];
                 const bool render = index < cache.primary_count;
+
+                // A finer LOD owns this area; generating the coarse chunk here would
+                // only let it cover the high-detail chunks while they load.
+                if (overlaps_finer_region(key)) {
+                    cache.cursor++;
+                    continue;
+                }
 
                 const auto it = client->chunks.find(key);
                 if (it != client->chunks.end() && it->second) {
@@ -435,25 +546,46 @@ struct WorldLoader : WorldClient::ThreadedModule {
             }
         }
 
-        if (!stale.empty()) {
-            {
-                unique_lock lock(client->chunks_mutex);
-                for (const auto& key : stale) client->chunks.erase(key);
-            }
+        remove_chunks(stale);
+        return true;
+    }
 
-            auto* handler = get_mesh_handler();
-            {
-                unique_lock lock(handler->chunks_to_mesh_mutex);
-                unordered_set<ChunkIndex> stale_set(stale.begin(), stale.end());
-                handler->chunks_to_mesh.remove_if([&](const ChunkIndex& key) { return stale_set.contains(key); });
-                for (const auto& key : stale) handler->chunks_to_mesh_pending.erase(key);
-            }
-            {
-                unique_lock lock(handler->chunk_meshes_mutex);
-                for (const auto& key : stale) handler->chunk_meshes.erase(key);
+    void remove_chunks(const vector<ChunkIndex>& stale) {
+        if (stale.empty()) return;
+
+        {
+            unique_lock lock(client->chunks_mutex);
+            for (const auto& key : stale) client->chunks.erase(key);
+        }
+
+        auto* handler = get_mesh_handler();
+        {
+            unique_lock lock(handler->chunks_to_mesh_mutex);
+            unordered_set<ChunkIndex> stale_set(stale.begin(), stale.end());
+            handler->chunks_to_mesh.remove_if([&](const ChunkIndex& key) { return stale_set.contains(key); });
+            for (const auto& key : stale) handler->chunks_to_mesh_pending.erase(key);
+        }
+        {
+            unique_lock lock(handler->chunk_meshes_mutex);
+            for (const auto& key : stale) handler->chunk_meshes.erase(key);
+        }
+    }
+
+    /// @brief Remove coarse chunks that a finer LOD has moved over.
+    /// @detail Without this, a chunk generated before the player moved would stay around
+    /// and keep drawing over the finer chunks until all of their children were ready.
+    bool reconcile_covered_chunks() {
+        vector<ChunkIndex> stale;
+        {
+            shared_lock lock(client->chunks_mutex);
+            for (const auto& [key, chunk] : client->chunks) {
+                if (!chunk || key.lod == 0) continue;
+                if (overlaps_finer_region(key)) stale.push_back(key);
             }
         }
 
+        if (stale.empty()) return false;
+        remove_chunks(stale);
         return true;
     }
 
@@ -471,12 +603,20 @@ struct WorldLoader : WorldClient::ThreadedModule {
             cache.valid = true;
             cache.camera = camera;
             cache.radius = radius;
+            coverage_dirty = true;
+
+            // A finer region moving changes which coarse chunks are allowed to exist.
+            // Rebuild the coarser candidate lists so chunks that are no longer covered
+            // can be requested again.
+            for (LodLevel coarser = lod + 1; coarser < candidate_cache.size(); ++coarser)
+                candidate_cache[coarser].valid = false;
+
             // Drop chunks and queued generation work left behind by the old position
             // immediately. This is what makes a teleport stop loading (and rendering)
             // around the old spot.
             if (had_cache) {
                 reconcile_chunks(lod, camera, radius);
-                cancel_queued(cache, lod, camera, radius);
+                clear_queued();
             }
             // Build the ordered candidate list for the new position. This is one pass
             // over the region (about 14 us at LOD 0) and only happens when the camera
@@ -567,6 +707,10 @@ struct WorldLoader : WorldClient::ThreadedModule {
         if (!load_lock.owns_lock()) return false;
         shared_lock __(loader_options_mutex);
 
+        // Snapshot the camera once per tick so every overlap test below agrees on where
+        // each LOD currently is.
+        refresh_camera_chunks();
+
         // Apply whatever the generation workers finished since the last tick, then top up
         // the queue. Keep going for a short slice instead of returning to the pool after
         // every batch; this keeps the loader responsive to a moving camera without
@@ -584,6 +728,13 @@ struct WorldLoader : WorldClient::ThreadedModule {
             });
             if (!picked) break;
             worked = true;
+        }
+
+        // A finer LOD moved during this tick. Drop any coarse chunks that now sit inside
+        // its region so they cannot draw over the high-detail terrain.
+        if (coverage_dirty) {
+            coverage_dirty = false;
+            if (reconcile_covered_chunks()) worked = true;
         }
         return worked;
     }

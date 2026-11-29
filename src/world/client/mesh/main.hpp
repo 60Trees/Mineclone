@@ -47,7 +47,6 @@ struct WorldMeshHandler : WorldClient::ThreadedModule {
     /// @brief Shared lock = rendering, unique lock = add chunk mesh
     std::shared_mutex chunk_meshes_mutex;
     std::unordered_map<ChunkIndex, ChunkMesh> chunk_meshes;
-    std::mutex meshing_mutex;
 };
 
 /// @brief A module that holds the meshing function

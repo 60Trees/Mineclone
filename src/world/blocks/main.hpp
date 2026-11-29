@@ -30,9 +30,6 @@ struct Block : RegistryEntry {
     virtual std::string vname() const { return get_dynamic_name(*this); }
 
     bool solid = true;
-    bool opaque = true;
-    uint8_t light_emission = 0;
-    uint8_t light_filter = 15;
 
     template <typename T>
     inline const T* to() const noexcept {
@@ -44,6 +41,8 @@ struct Block : RegistryEntry {
     virtual std::string get_block_model() const {
         return ResourceHandler::format_identifier(resid, "assets/{0}/models/{1}.json");
     }
+
+
 };
 
 #define blockDef(classname)                                             \

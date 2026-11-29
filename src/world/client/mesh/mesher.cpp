@@ -8,6 +8,7 @@
  */
 
 #include "main.hpp"
+#include "world/blocks/main.hpp"
 #include <chrono>
 #include <stdexcept>
 
@@ -21,6 +22,13 @@ struct WorldMesherImpl : WorldMesher {
     std::mutex speed_mutex;
     chrono::steady_clock::time_point speed_window_start = chrono::steady_clock::now();
     size_t completed_in_window = 0;
+
+    BlockRegistry* blockregistry = nullptr;
+
+    void init() override {
+        WorldMesher::init();
+        blockregistry = &parent->application->get_subapp<RegistryList>().getmod<BlockRegistry>();
+    }
 
     ChunkMesh mesh_chunk(
         ChunkIndex ownpos, shared_ptr<const Chunk> own, const array<shared_ptr<Chunk>, 6>& neighbors) override {
@@ -72,12 +80,21 @@ struct WorldMesherImpl : WorldMesher {
                 return coordinate;
             };
             const Tile tile = chunk->at(local(nx), local(ny), local(nz));
-            return !tile || tile.id == 0;
+            if (!tile) return true;
+
+            const auto block = blockregistry->entries.find(tile.id);
+            if (block == blockregistry->entries.end() || !block->second) return true;
+
+            const Block* blockptr = dynamic_cast<const Block*>(block->second.get());
+            if (!blockptr) return true;
+
+            // The face is visible when the neighbour does not occlude it.
+            return !blockptr->solid;
         };
 
-        for (int x = 0; x < width; ++x)
-            for (int y = 0; y < width; ++y)
-                for (int z = 0; z < width; ++z) {
+        for (int x = 0; x < width; x++)
+            for (int y = 0; y < width; y++)
+                for (int z = 0; z < width; z++) {
                     if (!own->at(x, y, z)) continue;
                     const auto x0 = static_cast<uint16_t>(x);
                     const auto x1 = static_cast<uint16_t>(x + 1);

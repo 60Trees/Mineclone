@@ -21,15 +21,15 @@ namespace {
         const auto comma = text.find(',');
         try {
             const int horizontal = std::stoi(text.substr(0, comma));
-            const int vertical = comma == std::string::npos ? std::max(1, horizontal / 2)
-                                                            : std::stoi(text.substr(comma + 1));
+            const int vertical =
+                comma == std::string::npos ? std::max(1, horizontal / 2) : std::stoi(text.substr(comma + 1));
             if (horizontal <= 0 || vertical <= 0) return std::nullopt;
             return std::pair{static_cast<size_t>(horizontal), static_cast<size_t>(vertical)};
         } catch (const std::exception&) {
             return std::nullopt;
         }
     }
-}
+}  // namespace
 
 std::vector<LodDescriptor> get_default_lod_descriptors() {
     std::vector<LodDescriptor> retval;
@@ -56,20 +56,20 @@ void WorldLoader_default_options(nlohmann::json& o) {
     // only covered 96 blocks at LOD 0, so moving up one chunk pushed the ground out of
     // range and coarse LODs flooded in. Cover the full column at every LOD instead.
     o["radius"] = nlohmann::json::array({
-        {40, 20},
-        {30, 15},
-        {22, 11},
-        //{18, 9},
+        {5, 5},
+        {5, 5},
+        {5, 5},
+        //{, 9},
         //{8, 4},
     });
 
     if (const auto override_radius = load_radius_override()) {
         o["radius"] = nlohmann::json::array();
-        for (size_t i = 0; i < lod_count; ++i)
-            o["radius"].push_back({override_radius->first, override_radius->second});
+        for (size_t i = 0; i < lod_count; ++i) o["radius"].push_back({override_radius->first, override_radius->second});
     }
 
     // One priority per LOD. Finer detail gets more loader time; every value must be
     // positive or that LOD would never be loaded.
-    o["lod_priorities"] = {4.0, 3.0, 2.5};
+    // o["lod_priorities"] = {4.0, 3.0, 2.5};
+    o["lod_priorities"] = {1.0, 1.0, 1.0};
 }

@@ -179,6 +179,8 @@ struct TileArr {
 
     inline Tile at(size_t index) const noexcept {
         if (index >= tile_count) return TileNull;
+        // A compressed array stores its value in `single_tile` and has no backing storage.
+        if (!arr) return single_tile;
         return arr[index];
     }
 

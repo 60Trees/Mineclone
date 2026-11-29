@@ -10,9 +10,12 @@
 
 #include "main.hpp"
 #include "triolib.hpp"
+#include <algorithm>
 #include <chrono>
+#include <limits>
 #include <mutex>
 #include <optional>
+#include <vector>
 #include <world/shared.hpp>
 
 using namespace std;
@@ -29,9 +32,12 @@ struct WorldMeshHandlerImpl : WorldMeshHandler {
         mesher = &parent->getmod<WorldMesher>();
     }
 
+    uint priority() const override { return 8; }
+
     bool tick_thread() override {
-        unique_lock meshing_lock(meshing_mutex, try_to_lock);
-        if (!meshing_lock.owns_lock()) return false;
+        // Multiple pool threads may mesh different chunks at the same time. Each one
+        // pops its own chunk from the queue and only takes shared locks on the chunks
+        // it reads, so meshing scales with the number of available cores.
 
         // Grab everything we need while holding the chunk map lock, then release it so
         // the loader is not blocked for the whole meshing operation. The shared_ptrs
@@ -58,11 +64,19 @@ struct WorldMeshHandlerImpl : WorldMeshHandler {
 
         // Lock the chunks we are reading. Missing neighbours are allowed: they are
         // treated as empty space, and this chunk is re-queued when the neighbour appears.
-        vector<shared_lock<shared_mutex>> locks;
-        locks.reserve(7);
-        locks.emplace_back(own_chunk->mutex);
+        // Several pool threads mesh at once, and two adjacent chunks reference each
+        // other's mutexes, so acquire every lock in a global order to avoid a deadlock.
+        vector<shared_mutex*> mutexes;
+        mutexes.reserve(neighbors.size() + 1);
+        mutexes.push_back(&own_chunk->mutex);
         for (const auto& neighbor : neighbors)
-            if (neighbor) locks.emplace_back(neighbor->mutex);
+            if (neighbor) mutexes.push_back(&neighbor->mutex);
+        std::sort(mutexes.begin(), mutexes.end());
+        mutexes.erase(std::unique(mutexes.begin(), mutexes.end()), mutexes.end());
+
+        vector<shared_lock<shared_mutex>> locks;
+        locks.reserve(mutexes.size());
+        for (auto* mutex : mutexes) locks.emplace_back(*mutex);
 
         mesh_chunk(*work, own_chunk, neighbors);
 

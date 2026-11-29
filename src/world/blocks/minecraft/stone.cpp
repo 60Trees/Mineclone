@@ -4,6 +4,10 @@
 
 namespace minecraft {
     struct Stone : virtual Block, Blocks::Breakable, Blocks::Placeable {
+        Stone() {
+            solid = true;
+            hardness = 1.5f;
+        }
         blockDef(Stone);
     } RESENTRY(Stone, "minecraft:stone", "minecraft:block");
 }  // namespace minecraft

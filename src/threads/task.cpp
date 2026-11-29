@@ -227,7 +227,7 @@ struct ThreadPoolImpl : ThreadPool {
         SubApp::init();
         stopped = false;
         const size_t hw = max<size_t>(1, thread::hardware_concurrency());
-        if (thread_count == 0) thread_count = hw > 2 ? static_cast<uint>(hw - 2) : 1;
+        if (thread_count == 0) thread_count = hw > 2 ? static_cast<uint>(hw / 2) : 1;
         usage_started = chrono::steady_clock::now();
         resize_thread_pool();
     }

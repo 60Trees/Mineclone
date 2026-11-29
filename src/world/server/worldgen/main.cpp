@@ -15,6 +15,7 @@
 #include <mutex>
 #include <utils/noise.hpp>
 #include <vector>
+#include "world/blocks/main.hpp"
 
 struct Octave {
     BigInt scale;      // Wavelength in world units (e.g., 10,000,000 down to 100)
@@ -27,9 +28,6 @@ struct FastOctave {
 };
 
 namespace {
-    constexpr RegistryUint air = 0;
-    constexpr RegistryUint stone = 1;
-
     // Ordered from continental/planetary macro-scales down to fine detail.
     const std::vector<Octave> octaves = {
         //{BigInt("10000000000"), 50000000.0},  // Mega-continents / planetary curvature scale
@@ -38,8 +36,8 @@ namespace {
         //{BigInt("10000000"), 200000.0},       // Valleys & ridges
         //{BigInt("150000"), 4000.0},           // Hills
         //{BigInt("15000"), 640.0},             // Local terrain variation
-        {BigInt("150"), 80.0},               // Boulders / rough ground
-        {BigInt("15"), 10.0}                 // Micro detail
+        {BigInt("150"), 80.0},  // Boulders / rough ground
+        {BigInt("15"), 10.0}    // Micro detail
     };
 
     const std::array<FastOctave, 2> fast_octaves = {{
@@ -49,8 +47,8 @@ namespace {
         //{10000000, 200000.0},       // Valleys & ridges
         //{150000, 4000.0},           // Hills
         //{15000, 640.0},             // Local terrain variation
-        {150, 80.0},               // Boulders / rough ground
-        {15, 10.0}                 // Micro detail
+        {150, 80.0},  // Boulders / rough ground
+        {15, 10.0}    // Micro detail
     }};
 
     /// Anything whose coordinate is exactly representable as an int64 can skip the
@@ -63,7 +61,6 @@ struct WorldGenImpl : WorldGen {
 
     noise::Perlin noise;
 
-    void init() override {}
     void loop() override {}
     void quit() override {}
 
@@ -127,6 +124,18 @@ struct WorldGenImpl : WorldGen {
     std::chrono::steady_clock::time_point speed_window_start = std::chrono::steady_clock::now();
     size_t completed_in_window = 0;
 
+    BlockRegistry* blockregistry = nullptr;
+
+    Tile air;
+    Tile stone;
+
+    void init() override {
+        blockregistry = &parent->application->get_subapp<RegistryList>().getmod<BlockRegistry>();
+
+        air = {blockregistry->get_index("minecraft:air"), 0};
+        stone = {blockregistry->get_index("minecraft:stone"), 0};
+    }
+
     Chunk generate_chunk(ChunkIndex& index) override {
         const int width = static_cast<int>(*default_chunk_size);
         const long long scalar = 1ll << index.lod;
@@ -134,6 +143,9 @@ struct WorldGenImpl : WorldGen {
         const long long chunk_base_y = static_cast<long long>(index.pos.y) * width * scalar;
         const long long chunk_base_z = static_cast<long long>(index.pos.z) * width * scalar;
         Chunk result(*default_chunk_size);
+
+        // const Tile air = {0, 0};
+        // const Tile stone = {1, 0};
 
         for (int x = 0; x < width; ++x)
             for (int z = 0; z < width; ++z) {
@@ -145,7 +157,7 @@ struct WorldGenImpl : WorldGen {
 
                 for (int y = 0; y < width; ++y) {
                     const long long world_y = chunk_base_y + static_cast<long long>(y) * scalar;
-                    result.write(x, y, z, world_y < height ? Tile{stone, 0} : Tile{air, 0});
+                    result.write(x, y, z, world_y < height ? stone : air);
                 }
             }
 
