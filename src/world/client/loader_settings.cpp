@@ -8,7 +8,7 @@
 #include <utility>
 
 namespace {
-    size_t lod_count = 3;
+    size_t lod_count = 5;
 
     /// @brief Test/debug override: `MINECLONE_LOAD_RADIUS=horizontal[,vertical]`
     /// applies the same chunk radius to every LOD. This is useful for running on
@@ -59,6 +59,8 @@ void WorldLoader_default_options(nlohmann::json& o) {
         {5, 5},
         {5, 5},
         {5, 5},
+        {5, 5},
+        {5, 5},
         //{, 9},
         //{8, 4},
     });
@@ -71,5 +73,5 @@ void WorldLoader_default_options(nlohmann::json& o) {
     // One priority per LOD. Finer detail gets more loader time; every value must be
     // positive or that LOD would never be loaded.
     // o["lod_priorities"] = {4.0, 3.0, 2.5};
-    o["lod_priorities"] = {1.0, 1.0, 1.0};
+    o["lod_priorities"] = {1.0, 1.0, 1.0, 1.0, 1.0};
 }

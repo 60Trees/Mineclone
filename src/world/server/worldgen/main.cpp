@@ -35,20 +35,20 @@ namespace {
         //{BigInt("100000000"), 1200000.0},     // Regional mountain chains
         //{BigInt("10000000"), 200000.0},       // Valleys & ridges
         //{BigInt("150000"), 4000.0},           // Hills
-        //{BigInt("15000"), 640.0},             // Local terrain variation
-        {BigInt("150"), 80.0},  // Boulders / rough ground
-        {BigInt("15"), 10.0}    // Micro detail
+        {BigInt("15000"), 640.0},  // Local terrain variation
+        {BigInt("150"), 80.0},     // Boulders / rough ground
+        {BigInt("15"), 10.0}       // Micro detail
     };
 
-    const std::array<FastOctave, 2> fast_octaves = {{
+    const std::array<FastOctave, 3> fast_octaves = {{
         //{10000000000, 50000000.0},  // Mega-continents / planetary curvature scale
         //{1000000000, 8000000.0},    // Massive mountain ranges
         //{100000000, 1200000.0},     // Regional mountain chains
         //{10000000, 200000.0},       // Valleys & ridges
         //{150000, 4000.0},           // Hills
-        //{15000, 640.0},             // Local terrain variation
-        {150, 80.0},  // Boulders / rough ground
-        {15, 10.0}    // Micro detail
+        {15000, 640.0},  // Local terrain variation
+        {150, 80.0},     // Boulders / rough ground
+        {15, 10.0}       // Micro detail
     }};
 
     /// Anything whose coordinate is exactly representable as an int64 can skip the
@@ -127,13 +127,17 @@ struct WorldGenImpl : WorldGen {
     BlockRegistry* blockregistry = nullptr;
 
     Tile air;
+    Tile dirt;
     Tile stone;
+    Tile test_block;
 
     void init() override {
         blockregistry = &parent->application->get_subapp<RegistryList>().getmod<BlockRegistry>();
 
         air = {blockregistry->get_index("minecraft:air"), 0};
+        dirt = {blockregistry->get_index("minecraft:dirt"), 0};
         stone = {blockregistry->get_index("minecraft:stone"), 0};
+        test_block = {blockregistry->get_index("mineclone:test_block"), 0};
     }
 
     Chunk generate_chunk(ChunkIndex& index) override {

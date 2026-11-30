@@ -118,7 +118,7 @@ struct Tile {
 
 inline bool Tile::operator==(const Tile& other) const { return id == other.id && data == other.data; }
 
-inline Tile::operator bool() const { return id != RegistryNull && id != 0; }
+inline Tile::operator bool() const { return id != RegistryNull; }
 
 constexpr static Tile TileNull{RegistryNull, 0};
 

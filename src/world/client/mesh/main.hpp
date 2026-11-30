@@ -16,7 +16,9 @@
 #include <world/client/main.hpp>
 
 struct BlockVertex {
-    uint16_t x, y, z;
+    /// @brief Position inside the chunk, in block units. Fractional coordinates are
+    /// required for models whose elements do not span a full block (slabs, fences, ...).
+    float x, y, z;
     uint16_t lighting;
     /// @brief Texture coordinates **inside the block's atlas tile**, in the range `[0, 1]`.
     float u, v;
@@ -25,7 +27,12 @@ struct BlockVertex {
     /// so the tile is repeated `scale` times to keep the texture density constant.
     /// At most 255 (the LOD scales are 1, 2, 4, 8, ...).
     uint8_t texture_repeat_x = 1, texture_repeat_y = 1;
-    int8_t normal_yaw, normal_pitch, normal_roll;
+    /// @brief The face's rectangle inside the atlas, normalised to `[0, 1]`.
+    /// @detail `{u0, v0}` is the top-left corner and `{u1, v1}` the bottom-right
+    /// corner. Each face can use a different texture, so this has to travel with the
+    /// vertex instead of being a single draw-call uniform.
+    uint16_t atlas_u0 = 0, atlas_v0 = 0, atlas_u1 = 0, atlas_v1 = 0;
+    int8_t normal_yaw = 0, normal_pitch = 0, normal_roll = 0;
 };
 
 struct ChunkMesh {

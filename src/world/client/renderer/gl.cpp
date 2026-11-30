@@ -42,32 +42,36 @@ namespace {
             layout(location = 1) in float light;
             layout(location = 2) in vec2 texcoord;
             layout(location = 3) in uvec2 texture_repeat;
+            layout(location = 4) in vec4 atlas_rect;
             uniform mat4 view_projection;
             uniform vec3 chunk_offset;
             uniform float chunk_scale;
             out float vertex_light;
             out vec2 vertex_texcoord;
             flat out vec2 vertex_repeat;
+            flat out vec4 vertex_atlas_rect;
             void main() {
                 gl_Position = view_projection * vec4(chunk_offset + position * chunk_scale, 1.0);
                 vertex_light = light;
                 vertex_texcoord = texcoord;
                 vertex_repeat = vec2(texture_repeat);
+                vertex_atlas_rect = atlas_rect;
             })";
         constexpr const char* fragment_source = R"(#version 300 es
             precision mediump float;
             in float vertex_light;
             in vec2 vertex_texcoord;
             flat in vec2 vertex_repeat;
+            flat in vec4 vertex_atlas_rect;
             uniform sampler2D block_atlas;
-            uniform vec4 block_texture_rect;
             out vec4 color;
             void main() {
-                // texcoord is tile-local [0, 1]. Tile it, then map it back into the
-                // block's rectangle inside the atlas. Clamping below 1 keeps the last
-                // texel from wrapping to the first one at a face's far edge.
+                // texcoord is tile-local [0, 1]. Tile it, then map it into this face's
+                // rectangle inside the atlas. Clamping below 1 keeps the last texel from
+                // wrapping to the first one at a face's far edge.
                 vec2 tiled = fract(clamp(vertex_texcoord, vec2(0.0), vec2(0.999999)) * vertex_repeat);
-                vec2 atlas_uv = block_texture_rect.xy + tiled * block_texture_rect.zw;
+                vec2 atlas_uv = vertex_atlas_rect.xy +
+                                tiled * (vertex_atlas_rect.zw - vertex_atlas_rect.xy);
                 color = vec4(texture(block_atlas, atlas_uv).rgb * vertex_light, 1.0);
             })";
 #else
@@ -76,31 +80,35 @@ namespace {
             layout(location = 1) in float light;
             layout(location = 2) in vec2 texcoord;
             layout(location = 3) in uvec2 texture_repeat;
+            layout(location = 4) in vec4 atlas_rect;
             uniform mat4 view_projection;
             uniform vec3 chunk_offset;
             uniform float chunk_scale;
             out float vertex_light;
             out vec2 vertex_texcoord;
             flat out vec2 vertex_repeat;
+            flat out vec4 vertex_atlas_rect;
             void main() {
                 gl_Position = view_projection * vec4(chunk_offset + position * chunk_scale, 1.0);
                 vertex_light = light;
                 vertex_texcoord = texcoord;
                 vertex_repeat = vec2(texture_repeat);
+                vertex_atlas_rect = atlas_rect;
             })";
         constexpr const char* fragment_source = R"(#version 430 core
             in float vertex_light;
             in vec2 vertex_texcoord;
             flat in vec2 vertex_repeat;
+            flat in vec4 vertex_atlas_rect;
             uniform sampler2D block_atlas;
-            uniform vec4 block_texture_rect;
             out vec4 color;
             void main() {
-                // texcoord is tile-local [0, 1]. Tile it, then map it back into the
-                // block's rectangle inside the atlas. Clamping below 1 keeps the last
-                // texel from wrapping to the first one at a face's far edge.
+                // texcoord is tile-local [0, 1]. Tile it, then map it into this face's
+                // rectangle inside the atlas. Clamping below 1 keeps the last texel from
+                // wrapping to the first one at a face's far edge.
                 vec2 tiled = fract(clamp(vertex_texcoord, vec2(0.0), vec2(0.999999)) * vertex_repeat);
-                vec2 atlas_uv = block_texture_rect.xy + tiled * block_texture_rect.zw;
+                vec2 atlas_uv = vertex_atlas_rect.xy +
+                                tiled * (vertex_atlas_rect.zw - vertex_atlas_rect.xy);
                 color = vec4(texture(block_atlas, atlas_uv).rgb * vertex_light, 1.0);
             })";
 #endif
@@ -126,7 +134,7 @@ namespace {
         }
         return program;
     }
-}
+}  // namespace
 
 struct WorldGlRenderer : BaseRenderer {
     tClass;
@@ -138,9 +146,6 @@ struct WorldGlRenderer : BaseRenderer {
     GLint chunk_offset_location = -1;
     GLint chunk_scale_location = -1;
     GLint block_atlas_location = -1;
-    GLint block_texture_rect_location = -1;
-    /// @brief `xy` = tile origin, `zw` = tile size, both in atlas UV space.
-    glm::vec4 block_texture_rect{0.0f, 0.0f, 1.0f, 1.0f};
 
     /// @brief One persistent GPU buffer per chunk mesh, uploaded once when the mesh changes.
     struct GpuMesh {
@@ -159,8 +164,10 @@ struct WorldGlRenderer : BaseRenderer {
         float u, v;
         uint8_t repeat_x, repeat_y;
         uint8_t padding[2] = {};
+        /// Normalised atlas rectangle: `{u0, v0, u1, v1}`.
+        uint16_t atlas_u0, atlas_v0, atlas_u1, atlas_v1;
     };
-    static_assert(sizeof(GpuBlockVertex) == 28, "Unexpected GpuBlockVertex padding");
+    static_assert(sizeof(GpuBlockVertex) == 36, "Unexpected GpuBlockVertex padding");
 
     void upload_mesh(const ChunkIndex& index, const ChunkMesh& mesh) {
         GpuMesh& gpu = gpu_meshes[index];
@@ -184,15 +191,19 @@ struct WorldGlRenderer : BaseRenderer {
             glVertexAttribIPointer(3, 2, GL_UNSIGNED_BYTE, sizeof(GpuBlockVertex),
                 reinterpret_cast<const void*>(offsetof(GpuBlockVertex, repeat_x)));
             glEnableVertexAttribArray(3);
+            // Atlas rectangle: unsigned shorts normalised to [0, 1] by the GL.
+            glVertexAttribPointer(4, 4, GL_UNSIGNED_SHORT, GL_TRUE, sizeof(GpuBlockVertex),
+                reinterpret_cast<const void*>(offsetof(GpuBlockVertex, atlas_u0)));
+            glEnableVertexAttribArray(4);
             glBindVertexArray(0);
         }
 
         std::vector<GpuBlockVertex> vertices;
         vertices.reserve(mesh.vertices.size());
         for (const auto& vertex : mesh.vertices) {
-            vertices.push_back({static_cast<float>(vertex.x), static_cast<float>(vertex.y),
-                static_cast<float>(vertex.z), static_cast<float>(vertex.lighting) / 65535.0f, vertex.u, vertex.v,
-                vertex.texture_repeat_x, vertex.texture_repeat_y});
+            vertices.push_back({vertex.x, vertex.y, vertex.z, static_cast<float>(vertex.lighting) / 65535.0f, vertex.u,
+                vertex.v, vertex.texture_repeat_x, vertex.texture_repeat_y, {}, vertex.atlas_u0, vertex.atlas_v0,
+                vertex.atlas_u1, vertex.atlas_v1});
         }
 
         glBindVertexArray(gpu.vao);
@@ -211,15 +222,6 @@ struct WorldGlRenderer : BaseRenderer {
         if (!resources.has_loaded) return;
         const auto* atlas = resources.resources.get_atlas("assets/textures/block");
         if (!atlas) throw std::runtime_error("Missing block texture atlas");
-        const auto texture = atlas->locations.find("minecraft/textures/block/stone.png");
-        if (texture == atlas->locations.end()) throw std::runtime_error("Missing stone texture in block atlas");
-        const auto& rect = texture->second;
-        const auto atlas_width = static_cast<float>(atlas->image.width);
-        const auto atlas_height = static_cast<float>(atlas->image.height);
-        block_texture_rect = {static_cast<float>(rect.first.x) / atlas_width,
-            static_cast<float>(rect.first.y) / atlas_height,
-            static_cast<float>(rect.second.x - rect.first.x) / atlas_width,
-            static_cast<float>(rect.second.y - rect.first.y) / atlas_height};
 
         glGenTextures(1, &block_atlas);
         glBindTexture(GL_TEXTURE_2D, block_atlas);
@@ -227,8 +229,8 @@ struct WorldGlRenderer : BaseRenderer {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, atlas->image.width, atlas->image.height, 0, GL_RGBA,
-            GL_UNSIGNED_BYTE, atlas->image.bytes().data());
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, atlas->image.width, atlas->image.height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+            atlas->image.bytes().data());
     }
 
     void init() override {
@@ -237,7 +239,6 @@ struct WorldGlRenderer : BaseRenderer {
         chunk_offset_location = glGetUniformLocation(program, "chunk_offset");
         chunk_scale_location = glGetUniformLocation(program, "chunk_scale");
         block_atlas_location = glGetUniformLocation(program, "block_atlas");
-        block_texture_rect_location = glGetUniformLocation(program, "block_texture_rect");
     }
 
     void loop() override {
@@ -266,30 +267,25 @@ struct WorldGlRenderer : BaseRenderer {
         constexpr float near_plane = 0.1f;
         constexpr float far_plane = 16384.0f;
         const auto projection = glm::perspective(glm::radians(70.0f), aspect, near_plane, far_plane);
-        const auto direction = glm::vec3(
-            std::cos(glm::radians(static_cast<float>(camera.pitch))) *
-                std::cos(glm::radians(static_cast<float>(camera.yaw))),
+        const auto direction = glm::vec3(std::cos(glm::radians(static_cast<float>(camera.pitch))) *
+                                             std::cos(glm::radians(static_cast<float>(camera.yaw))),
             std::sin(glm::radians(static_cast<float>(camera.pitch))),
             std::cos(glm::radians(static_cast<float>(camera.pitch))) *
                 std::sin(glm::radians(static_cast<float>(camera.yaw))));
-        const auto view = glm::lookAt(
-            glm::vec3(0.0f), direction, {0, 1, 0});
+        const auto view = glm::lookAt(glm::vec3(0.0f), direction, {0, 1, 0});
 
         glEnable(GL_DEPTH_TEST);
         glUseProgram(program);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, block_atlas);
         glUniform1i(block_atlas_location, 0);
-        glUniform4f(block_texture_rect_location, block_texture_rect.x, block_texture_rect.y, block_texture_rect.z,
-            block_texture_rect.w);
         const auto view_projection = projection * view;
         glUniformMatrix4fv(view_projection_location, 1, GL_FALSE, glm::value_ptr(view_projection));
 
         // Snapshot each LOD's camera chunk once per frame, for both the view-distance
         // test and the LOD selection rules.
         std::vector<ChunkPos> camera_chunks(world->lod_count);
-        for (LodLevel lod = 0; lod < world->lod_count; ++lod)
-            camera_chunks[lod] = world->get_camera_pos(lod, false);
+        for (LodLevel lod = 0; lod < world->lod_count; ++lod) camera_chunks[lod] = world->get_camera_pos(lod, false);
 
         std::shared_lock chunks_lock(world->chunks_mutex);
         std::shared_lock meshes_lock(meshes->chunk_meshes_mutex);
@@ -301,8 +297,7 @@ struct WorldGlRenderer : BaseRenderer {
         // has finished, otherwise hiding the coarser chunk would leave a hole.
         const auto ready_to_cover = [&](const ChunkIndex& index) {
             const auto chunk_it = world->chunks.find(index);
-            if (chunk_it == world->chunks.end() || !chunk_it->second || !chunk_it->second->should_render)
-                return false;
+            if (chunk_it == world->chunks.end() || !chunk_it->second || !chunk_it->second->should_render) return false;
 
             return meshes->chunk_meshes.contains(index);
         };
@@ -415,5 +410,6 @@ struct WorldGlRenderer : BaseRenderer {
     }
 };
 
-REGISTER_RENDERER_MODULE(WorldGlRenderer, { return true; },
-    { return renderer->backend == "OpenGL" && renderer->shader_backend == "GLSL"; }, {})
+REGISTER_RENDERER_MODULE(
+    WorldGlRenderer, { return true; }, { return renderer->backend == "OpenGL" && renderer->shader_backend == "GLSL"; },
+    {})

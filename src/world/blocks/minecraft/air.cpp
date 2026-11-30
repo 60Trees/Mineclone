@@ -1,8 +1,8 @@
 #include <world/blocks/main.hpp>
 
 namespace minecraft {
-    struct Air : Block {
-        Air() { solid = false; }
-        blockDef(Air);
-    } RESENTRY(Air, "minecraft:air", "minecraft:block");
+    struct air__Block : Block {
+        air__Block() {}
+        blockDef(air__Block);
+    } RESENTRY(air__Block, "minecraft:air", "minecraft:block");
 }  // namespace minecraft
