@@ -4,6 +4,7 @@
 
 #include <world/server/main.hpp>
 #include "base/resources.hpp"
+#include <vector>
 #include "triolib.hpp"
 
 /**
@@ -25,9 +26,21 @@ struct BlockRegistry : Registry {
     std::string get_regid() const override { return "minecraft:block"; }
 };
 
+struct VoxelShape {
+    // One block = ?? of these units
+    uint scale = 1;
+    std::vector<std::array<uint, 3>> voxels{};
+    // e.g scale = 3, and voxels is a box between 0,0,0 and 3,3,3 would be a full cube
+    // helps avoid float precision issues
+    // empty voxels = air
+};
+
 struct Block : RegistryEntry {
     virtual ~Block() = default;
     virtual std::string vname() const { return get_dynamic_name(*this); }
+
+    virtual VoxelShape get_outline_shape() const = 0;
+    virtual VoxelShape get_collision_shape() const = 0;
 
     template <typename T>
     inline const T* to() const noexcept {

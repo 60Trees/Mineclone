@@ -1,9 +1,9 @@
 #include <world/blocks/main.hpp>
-#include <world/blocks/templates/breakable.hpp>
-#include <world/blocks/templates/placeable.hpp>
+#include <world/blocks/templates/full_block.hpp>
+
 
 namespace minecraft {
-    struct test__Block : virtual Block, Blocks::Breakable, Blocks::Placeable {
+    struct test__Block : virtual Block, virtual Blocks::FullBlock<false> {
         std::string model = "minecraft:block/diamond_block";
         test__Block() { hardness = 1.5f; }
         blockDef(test__Block);

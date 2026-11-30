@@ -609,9 +609,7 @@ struct WorldMesherImpl : WorldMesher {
                 return coordinate;
             };
             const Tile tile = chunk->at(local(nx), local(ny), local(nz));
-            // Null means the neighbour data is broken/missing, not that it is empty.
-            // Treat it as solid so the resulting hole is caused by the bug, not by
-            // us silently refusing to cull against it.
+
             if (!tile) return true;
 
             const auto block = models.find(tile.id);

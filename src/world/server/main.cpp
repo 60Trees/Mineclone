@@ -27,6 +27,7 @@ struct TestServerImpl : WorldServer {
     shared_ptr<Chunk> request_chunk(ChunkIndex index) override {
         if (index.lod >= lod_descriptors.size()) return nullptr;
         auto chunk = make_shared<Chunk>(getmod<WorldGen>().generate_chunk(index));
+        chunk->tiles.try_compress();
         return chunk;
     }
 
