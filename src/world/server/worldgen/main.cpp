@@ -8,106 +8,104 @@
  */
 #include "main.hpp"
 
+#include <FastNoise/FastNoise.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <mutex>
-#include <utils/noise.hpp>
+#include <random>
 #include <vector>
 #include "world/blocks/main.hpp"
 
-struct Octave {
-    BigInt scale;      // Wavelength in world units (e.g., 10,000,000 down to 100)
+struct OctaveConfig {
+    long long scale;   // Wavelength in world units (e.g., 7500 down to 15)
     double amplitude;  // Height contribution in world units
 };
 
-struct FastOctave {
-    long long scale;
+struct BigOctave {
+    BigInt scale;
     double amplitude;
 };
 
 namespace {
-    // Ordered from continental/planetary macro-scales down to fine detail.
-    const std::vector<Octave> octaves = {
-        //{BigInt("10000000000"), 50000000.0},  // Mega-continents / planetary curvature scale
-        //{BigInt("1000000000"), 8000000.0},    // Massive mountain ranges
-        //{BigInt("100000000"), 1200000.0},     // Regional mountain chains
-        //{BigInt("10000000"), 200000.0},       // Valleys & ridges
-        //{BigInt("150000"), 4000.0},           // Hills
-        {BigInt("15000"), 640.0},  // Local terrain variation
-        {BigInt("150"), 80.0},     // Boulders / rough ground
-        {BigInt("15"), 10.0}       // Micro detail
-    };
-
-    const std::array<FastOctave, 3> fast_octaves = {{
-        //{10000000000, 50000000.0},  // Mega-continents / planetary curvature scale
-        //{1000000000, 8000000.0},    // Massive mountain ranges
-        //{100000000, 1200000.0},     // Regional mountain chains
-        //{10000000, 200000.0},       // Valleys & ridges
-        //{150000, 4000.0},           // Hills
-        {15000, 640.0},  // Local terrain variation
-        {150, 80.0},     // Boulders / rough ground
-        {15, 10.0}       // Micro detail
+    // Define octaves once here; BigInt equivalents are derived automatically.
+    constexpr std::array<OctaveConfig, 3> octave_configs = {{
+        //{10000000000LL, 50000000.0},  // Mega-continents / planetary curvature scale
+        //{1000000000LL, 8000000.0},    // Massive mountain ranges
+        //{100000000LL, 1200000.0},     // Regional mountain chains
+        //{10000000LL, 200000.0},       // Valleys & ridges
+        //{150000LL, 4000.0},           // Hills
+        {7500LL, 3200.0},  // Local terrain variation
+        {150LL, 80.0},     // Boulders / rough ground
+        {15LL, 10.0}       // Micro detail
     }};
+
+    const std::vector<BigOctave> big_octaves = []() {
+        std::vector<BigOctave> result;
+        result.reserve(octave_configs.size());
+        for (const auto& cfg : octave_configs) {
+            result.push_back({BigInt(cfg.scale), cfg.amplitude});
+        }
+        return result;
+    }();
 
     /// Anything whose coordinate is exactly representable as an int64 can skip the
     /// arbitrary-precision path without changing the result.
     const BigInt fast_limit = BigInt(1) << 53;
+
+    // Helper to match the original [0.0, 1.0] clamped output range
+    inline double normalize_noise(float raw_val) {
+        return std::clamp(static_cast<double>(raw_val) * 0.5 + 0.5, -1.0, 1.0);
+    }
 }  // namespace
 
 struct WorldGenImpl : WorldGen {
     tImplClass(WorldGen);
 
-    noise::Perlin noise;
+    FastNoise::SmartNode<FastNoise::Perlin> perlin;
+    int seed = 0;
 
     void loop() override {}
     void quit() override {}
 
-    /// @brief Height for coordinates that fit exactly in an int64.
-    /// @detail Chunk generation only ever produces coordinates around
-    /// `chunk_position * chunk_width * lod_scale`, far below 2^53, so plain integer
-    /// division keeps the same precision as the BigInt path at a fraction of the cost.
-    long long height_fast(long long x, long long z) {
+    /// @brief Single-column height for coordinates that fit in an int64.
+    long long height_fast(long long x, long long z) const {
         if (x == 0 || z == 0) return 0;
 
         double total_height = 32.0;
 
-        for (const auto& octave : fast_octaves) {
+        for (const auto& octave : octave_configs) {
             const long long ix = x / octave.scale;
             const long long iz = z / octave.scale;
             const double fx = static_cast<double>(x % octave.scale) / static_cast<double>(octave.scale);
             const double fz = static_cast<double>(z % octave.scale) / static_cast<double>(octave.scale);
 
-            // Wrap integer grid coordinates so the noise generator never sees huge values
-            const double nx = static_cast<double>(ix % 65536) + fx;
-            const double nz = static_cast<double>(iz % 65536) + fz;
+            const float nx = static_cast<float>(static_cast<double>(ix % 65536) + fx);
+            const float nz = static_cast<float>(static_cast<double>(iz % 65536) + fz);
 
-            total_height += noise.noise(nx, 0.0, nz) * octave.amplitude;
+            total_height += normalize_noise(perlin->GenSingle2D(nx, nz, seed)) * octave.amplitude;
         }
 
         return static_cast<long long>(std::floor(total_height));
     }
 
     /// @brief Arbitrary-precision fallback for callers outside the int64 range.
-    BigInt height_big(const BigInt& x, const BigInt& z) {
+    BigInt height_big(const BigInt& x, const BigInt& z) const {
         if (x == 0 || z == 0) return 0;
 
         double total_height = 32.0;
 
-        for (const auto& octave : octaves) {
-            // Perform integer division + remainder in BigInt first to preserve precision
-            // at extreme distances (beyond 2^53) before converting to double
+        for (const auto& octave : big_octaves) {
             const BigInt ix = x / octave.scale;
             const BigInt iz = z / octave.scale;
             const double fx = (x % octave.scale).convert_to<double>() / octave.scale.convert_to<double>();
             const double fz = (z % octave.scale).convert_to<double>() / octave.scale.convert_to<double>();
 
-            // Wrap integer grid coordinates if your noise generator struggles with huge doubles
-            const double nx = (ix % 65536).convert_to<double>() + fx;
-            const double nz = (iz % 65536).convert_to<double>() + fz;
+            const float nx = static_cast<float>((ix % 65536).convert_to<double>() + fx);
+            const float nz = static_cast<float>((iz % 65536).convert_to<double>() + fz);
 
-            total_height += noise.noise(nx, 0.0, nz) * octave.amplitude;
+            total_height += normalize_noise(perlin->GenSingle2D(nx, nz, seed)) * octave.amplitude;
         }
 
         return BigInt(std::floor(total_height));
@@ -132,6 +130,14 @@ struct WorldGenImpl : WorldGen {
     Tile test_block;
 
     void init() override {
+        perlin = FastNoise::New<FastNoise::Perlin>();
+
+        std::random_device rd;
+        std::mt19937_64 rng(rd());
+        const uint64_t full_seed = rng();
+        seed = static_cast<int>(full_seed ^ (full_seed >> 32));
+        console.log << "Seed: " << full_seed;
+
         blockregistry = &parent->application->get_subapp<RegistryList>().getmod<BlockRegistry>();
 
         air = {blockregistry->get_index("minecraft:air"), 0};
@@ -148,22 +154,67 @@ struct WorldGenImpl : WorldGen {
         const long long chunk_base_z = static_cast<long long>(index.pos.z) * width * scalar;
         Chunk result(*default_chunk_size);
 
-        // const Tile air = {0, 0};
-        // const Tile stone = {1, 0};
+        // Thread-local buffers avoid heap allocations on every chunk call regardless of chunk size
+        thread_local std::vector<float> noise_grid;
+        thread_local std::vector<double> height_grid;
 
-        for (int x = 0; x < width; ++x)
-            for (int z = 0; z < width; ++z) {
-                // Chunk coordinates always fit in an int64, so stay on the fast path and
-                // keep the inner y loop as a plain integer comparison.
+        const size_t area = static_cast<size_t>(width) * static_cast<size_t>(width);
+        noise_grid.resize(area);
+        height_grid.assign(area, 32.0);
+
+        // Compute the entire width x width heightmap in SIMD batches per octave
+        for (const auto& octave : octave_configs) {
+            const float frequency = 1.0f / static_cast<float>(octave.scale);
+
+            // Wrap starting coordinates in block units to preserve float precision far from origin
+            const long long wrap_period = 65536LL * octave.scale;
+            const int start_x = static_cast<int>(chunk_base_x % wrap_period);
+            const int start_z = static_cast<int>(chunk_base_z % wrap_period);
+
+            if (scalar == 1) {
+                // FastNoise2 multiplies (start_x + x) and (start_z + z) by `frequency` internally!
+                perlin->GenUniformGrid2D(noise_grid.data(), start_x, start_z, width, width, frequency, seed);
+            } else {
+                // For LOD chunks (scalar > 1), pass explicit scaled positions
+                thread_local std::vector<float> x_pos;
+                thread_local std::vector<float> z_pos;
+                x_pos.resize(area);
+                z_pos.resize(area);
+
+                for (int z = 0; z < width; ++z) {
+                    const float fz = static_cast<float>(start_z + z * scalar) * frequency;
+                    for (int x = 0; x < width; ++x) {
+                        const size_t idx = static_cast<size_t>(z) * width + x;
+                        x_pos[idx] = static_cast<float>(start_x + x * scalar) * frequency;
+                        z_pos[idx] = fz;
+                    }
+                }
+
+                perlin->GenPositionArray2D(
+                    noise_grid.data(), static_cast<int>(area), x_pos.data(), z_pos.data(), 0.0f, 0.0f, seed);
+            }
+
+            for (size_t i = 0; i < area; ++i) {
+                height_grid[i] += normalize_noise(noise_grid[i]) * octave.amplitude;
+            }
+        }
+        for (int z = 0; z < width; ++z) {
+            for (int x = 0; x < width; ++x) {
                 const long long world_x = chunk_base_x + static_cast<long long>(x) * scalar;
                 const long long world_z = chunk_base_z + static_cast<long long>(z) * scalar;
-                const long long height = height_fast(world_x, world_z);
+
+                // Preserve your x == 0 || z == 0 axis rule
+                const long long height =
+                    (world_x == 0 || world_z == 0)
+                        ? 0LL
+                        : static_cast<long long>(std::floor(height_grid[static_cast<size_t>(z) * width + x]));
 
                 for (int y = 0; y < width; ++y) {
                     const long long world_y = chunk_base_y + static_cast<long long>(y) * scalar;
-                    result.write(x, y, z, world_y < height ? stone : air);
+                    result.write(x, y, z, world_y < height ? test_block : air);
                 }
             }
+        }
 
         {
             std::lock_guard lock(speed_mutex);

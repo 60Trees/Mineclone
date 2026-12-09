@@ -17,6 +17,7 @@
 
 #include <world/server/worldgen/main.hpp>
 #include <triolib.hpp>
+#include "world/server/editor/main.hpp"
 
 std::vector<LodDescriptor> get_default_lod_descriptors();
 
@@ -39,4 +40,8 @@ struct TestServerImpl : WorldServer {
         tassertmsg(is_valid(lod_descriptors), "Invalid LOD descriptor list");
         triolib::SubApp::init();
     }
+
+    WorldEditor& get_world_editor() override { return getmod<WorldEditorProvider>().get_world_editor(); }
 } REGISTER_SUBAPP(TestServerImpl);
+
+void BlockState::create_blockdata(WorldEditor& e, BlockCoord p) { blockdata = &e.data_at(p); }

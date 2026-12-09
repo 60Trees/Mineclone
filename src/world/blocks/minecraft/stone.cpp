@@ -2,8 +2,8 @@
 #include <world/blocks/templates/full_block.hpp>
 
 namespace minecraft {
-    struct stone__Block : virtual Block, virtual Blocks::FullBlock<true> {
-        stone__Block() { hardness = 1.5f; }
-        blockDef(stone__Block);
-    } RESENTRY(stone__Block, "minecraft:stone", "minecraft:block");
+    struct Stone : virtual Block, virtual Blocks::FullBlock {
+        Stone() : Blocks::FullBlock(true) { hardness = 1.5f; }
+        blockDef(Stone);
+    } RESENTRY(Stone, "minecraft:stone", "minecraft:block");
 }  // namespace minecraft

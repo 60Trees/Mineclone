@@ -102,6 +102,8 @@ struct Player : Entity {
 } REGISTER_ENTITY(Player, "minecraft:player");
 
 struct PlayerSpawner : triolib::Module {
+    // runs after everything
+    bool order_init_does_go_after(const triolib::Module* other) const override { return true; }
     void init() override { parent->getmod<EntityList>().spawn_entity("minecraft:player", "p.MainPlayer"); }
     void loop() override {}
     void quit() override {}

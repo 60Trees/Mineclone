@@ -136,7 +136,16 @@ FetchContent_Declare(
     GIT_TAG        2.0.1
     GIT_SHALLOW    TRUE
 )
-FetchContent_MakeAvailable(glad cmakerc)
+
+set(FASTNOISE2_TOOLS OFF CACHE BOOL "" FORCE)
+set(FASTNOISE2_TESTS OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(
+    FastNoise2
+    GIT_REPOSITORY https://github.com/Auburn/FastNoise2.git
+    GIT_TAG        v0.10.0-alpha # Or use 'main' for the latest commits
+)
+FetchContent_MakeAvailable(glad cmakerc FastNoise2)
 
 file(
     GLOB_RECURSE GAME_ASSETS
@@ -169,6 +178,7 @@ target_link_libraries(
         glm::glm
         MINIZIP::minizip-ng
         nlohmann_json::nlohmann_json
+        FastNoise
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE

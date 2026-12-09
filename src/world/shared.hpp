@@ -22,6 +22,29 @@
 #include <registry/registry.hpp>
 #include <triolib.hpp>
 
+#include <world/blocks/main.hpp>
+#include <world/items/main.hpp>
+#include <world/entities/entity.hpp>
+
+struct WorldEditor;
+
+struct Bubble;
+/// @brief The coordinates of a block.
+struct BlockCoord {
+    Bubble* bubble = nullptr;
+    glm::ivec3 local;
+};
+
+struct BlockState {
+    Block* type;
+    uint16_t data;
+    nlohmann::json* blockdata;
+    /**
+     * @brief Ensures that the \ref blockdata is a valid json object.
+     */
+    inline void create_blockdata(WorldEditor&, BlockCoord);
+};
+
 /// @brief The width (in blocks) of the highest-detail (LOD 0) chunk.
 extern const size_t* default_chunk_size;
 
@@ -240,13 +263,24 @@ struct TileArr {
  * @note Contains an `std::shared_mutex`
  */
 struct Chunk {
-    inline Chunk(size_t chunk_width, bool should_render = true)
-        : chunk_width(chunk_width), tiles(chunk_width * chunk_width * chunk_width), should_render(should_render) {}
+    inline Chunk(size_t chunk_width, bool should_render = true, nlohmann::json block_data = {})
+        : chunk_width(chunk_width),
+          tiles(chunk_width * chunk_width * chunk_width),
+          should_render(should_render),
+          block_data(block_data) {}
     inline Chunk(const Chunk& other)
-        : chunk_width(other.chunk_width), tiles(other.tiles), should_render(other.should_render) {}
+        : chunk_width(other.chunk_width),
+          tiles(other.tiles),
+          should_render(other.should_render),
+          block_data(other.block_data) {}
     inline Chunk(Chunk&& other) noexcept
-        : chunk_width(other.chunk_width), tiles(std::move(other.tiles)), should_render(other.should_render) {}
+        : chunk_width(other.chunk_width),
+          tiles(std::move(other.tiles)),
+          should_render(other.should_render),
+          block_data(std::move(other.block_data)) {}
     TileArr tiles;
+
+    nlohmann::json block_data{};
 
     inline Chunk duplicate() { return Chunk{*this}; }
 

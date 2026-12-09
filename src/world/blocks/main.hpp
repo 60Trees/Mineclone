@@ -1,8 +1,8 @@
 #pragma once
 
+#include "block_data.hpp"
 #include <registry/registry.hpp>
 
-#include <world/server/main.hpp>
 #include "base/resources.hpp"
 #include <vector>
 #include "triolib.hpp"
@@ -13,7 +13,7 @@
  * @detail An example of this:
  *
  * ```cpp
- * struct Stone : virtual Block, Blocks::Breakable, Blocks::Placeable {
+ * struct Stone : virtual Block, virtual Blocks::FullBlock<true> {
  *     blockDef(Stone);
  * } RESENTRY(Stone, "minecraft:stone", "minecraft:block");
  * ```
@@ -35,12 +35,27 @@ struct VoxelShape {
     // empty voxels = air
 };
 
+struct Block;
+struct Entity;
+struct BlockState;
+
 struct Block : RegistryEntry {
     virtual ~Block() = default;
     virtual std::string vname() const { return get_dynamic_name(*this); }
 
-    virtual VoxelShape get_outline_shape() const = 0;
-    virtual VoxelShape get_collision_shape() const = 0;
+    std::vector<BlockDataEntry> block_data;
+
+    uint16_t current_data = 0;
+
+    inline uint16_t get_default_data() {
+        uint16_t retval;
+        BlockDataModifier m(retval, block_data);
+        m.reset_to_default();
+        return retval;
+    }
+
+    virtual VoxelShape get_outline_shape(BlockState& self) const = 0;
+    virtual VoxelShape get_collision_shape(BlockState& self, const Entity* entity = nullptr) const = 0;
 
     template <typename T>
     inline const T* to() const noexcept {
