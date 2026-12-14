@@ -3,7 +3,9 @@
 
 #include <SDL3/SDL.h>
 #include <opengl.hpp>
+#include <algorithm>
 #include <unordered_set>
+#include <vector>
 #include <cstdlib>
 #include <platform.hpp>
 
@@ -86,7 +88,7 @@ struct MainGlRendererImpl : MainRenderer {
             auto renderer = renderermod->create_renderer();
             renderer->init();
             size_t hash = typeid(*renderermod).hash_code();
-            opengl::gl_log << "Activated renderer: " << renderer->vname();
+            opengl::gl_log << "Activated renderer (first): " << renderer->vname();
             renderers.insert({hash, std::move(renderer)});
         }
     }
@@ -125,10 +127,18 @@ struct MainGlRendererImpl : MainRenderer {
             }
         }
 
-        // 3. Render all active renderers
-        for (auto& [__, renderer] : renderers) {
-            renderer->loop();
-        }
+        // 3. Render all active renderers in dependency order. Renderers such as the UI
+        // declare that they draw after the others; without sorting, the world renderer
+        // can clear the frame after the UI has already drawn it, making the UI invisible.
+        vector<BaseRenderer*> render_order;
+        render_order.reserve(renderers.size());
+        for (auto& [__, renderer] : renderers) render_order.push_back(renderer.get());
+        stable_sort(render_order.begin(), render_order.end(), [](BaseRenderer* left, BaseRenderer* right) {
+            if (left->order_loop_does_go_before(right) || right->order_loop_does_go_after(left)) return true;
+            if (left->order_loop_does_go_after(right) || right->order_loop_does_go_before(left)) return false;
+            return left->loop_order_priority() > right->loop_order_priority();
+        });
+        for (auto* renderer : render_order) renderer->loop();
 
         if (renderers.empty()) run_limited(1) opengl::gl_err << "No active renderers";
 

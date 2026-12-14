@@ -25,9 +25,10 @@ struct ItemRegistry : Registry {
     std::string get_regid() const override { return "minecraft:item"; }
 };
 
-struct Item : RegistryEntry {
+struct Item : RegEntry {
+    using RegEntry::RegEntry;
+
     virtual ~Item() = default;
-    virtual std::string vname() const { return get_dynamic_name(*this); }
 
     virtual uint max_stack_size() const = 0;
 
@@ -37,13 +38,11 @@ struct Item : RegistryEntry {
     };
 };
 
-#define itemDef(classname)                                              \
-    tClass;                                                             \
-    virtual IdentifierView get_resid() const override { return resid; } \
-    virtual RegistryUint get_residx() const override { return resindex; }
+#define itemDef(classname) \
+    tClass;                \
+    classname(std::string entry_name, RegistryUint entry_id) : Item(std::move(entry_name), entry_id) {}
 
 struct ItemState {
     Item* type;
     nlohmann::json* data;
 };
-

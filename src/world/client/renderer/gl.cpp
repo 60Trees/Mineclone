@@ -239,6 +239,14 @@ struct WorldGlRenderer : BaseRenderer {
         chunk_offset_location = glGetUniformLocation(program, "chunk_offset");
         chunk_scale_location = glGetUniformLocation(program, "chunk_scale");
         block_atlas_location = glGetUniformLocation(program, "block_atlas");
+        // 1. Enable face culling (disabled by default)
+        glEnable(GL_CULL_FACE);
+
+        // 2. Choose which faces to discard (GL_BACK is the default)
+        glCullFace(GL_BACK); // Options: GL_BACK, GL_FRONT, GL_FRONT_AND_BACK
+
+        // 3. Define which winding order counts as the front face (GL_CCW is the default)
+        glFrontFace(GL_CCW); // Options: GL_CCW, GL_CW
     }
 
     void loop() override {

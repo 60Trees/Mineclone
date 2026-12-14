@@ -39,9 +39,10 @@ struct Block;
 struct Entity;
 struct BlockState;
 
-struct Block : RegistryEntry {
+struct Block : RegEntry {
+    using RegEntry::RegEntry;
+
     virtual ~Block() = default;
-    virtual std::string vname() const { return get_dynamic_name(*this); }
 
     std::vector<BlockDataEntry> block_data;
 
@@ -65,17 +66,16 @@ struct Block : RegistryEntry {
     /// @brief The blockstate JSON that selects this block's model(s).
     /// @return For example, `assets/minecraft/blockstates/stone.json`.
     virtual std::string get_blockstate() const {
-        return ResourceHandler::format_identifier(resid, "assets/{0}/blockstates/{1}.json");
+        return ResourceHandler::format_identifier(name, "assets/{0}/blockstates/{1}.json");
     }
 
     /// @brief The fallback model used when the blockstate is unavailable.
     /// @return For example, `assets/minecraft/models/block/stone.json`.
     virtual std::string get_block_model() const {
-        return ResourceHandler::format_identifier(resid, "assets/{0}/models/block/{1}.json");
+        return ResourceHandler::format_identifier(name, "assets/{0}/models/block/{1}.json");
     }
 };
 
-#define blockDef(classname)                                             \
-    tClass;                                                             \
-    virtual IdentifierView get_resid() const override { return resid; } \
-    virtual RegistryUint get_residx() const override { return resindex; }
+#define blockDef(classname) \
+    tClass;                 \
+    classname(std::string entry_name, RegistryUint entry_id) : Block(std::move(entry_name), entry_id) {}

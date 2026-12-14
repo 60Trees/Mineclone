@@ -139,9 +139,9 @@ EntityRegEntry* get_entityregentry(Application& app, string_view id) {
     auto* entityregentry = dynamic_cast<EntityRegEntry*>(rawentityregentry);
 
     if (!entityregentry)
-        throw BadEntityRegistry(string("EntityRegistry.get_entry(\"" + string(id) + "\") returns a " +
-                                       get_dynamic_name<RegistryEntry>(*rawentityregentry) +
-                                       ", which cannot be casted to EntityRegEntry!"));
+        throw BadEntityRegistry(
+            string("EntityRegistry.get_entry(\"" + string(id) + "\") returns a " +
+                   get_dynamic_name<RegEntry>(*rawentityregentry) + ", which cannot be casted to EntityRegEntry!"));
 
     return entityregentry;
 }
@@ -151,9 +151,7 @@ nlohmann::json Entity::dump(Application& app) const {
     nlohmann::json jflags;
     for (const auto& [key, value] : this->flags) jflags[key] = any_to_json(value);
 
-    return {{"id", id}, {"index", index},
-        {"pos", {{"offset", {"0", "0", "0"}},
-                    {"value", {pos.x, pos.y, pos.z}}}},
+    return {{"id", id}, {"index", index}, {"pos", {{"offset", {"0", "0", "0"}}, {"value", {pos.x, pos.y, pos.z}}}},
         {"vel", {vel.x, vel.y, vel.z}}, {"persistent", persistent}, {"flags", jflags}};
 }
 
@@ -304,7 +302,7 @@ struct EntityListImpl : EntityList {
         if (!entityregentry)
             throw BadEntityRegistry(
                 string("EntityRegistry.get_entry(\"" + string(id) + "\") returns a " +
-                       get_dynamic_name<RegistryEntry>(*rawentityregentry) +
+                       get_dynamic_name<RegEntry>(*rawentityregentry) +
                        ", which cannot be casted to EntityRegEntry! (index allocated: " + index + ")"));
 
         if (index.empty()) throw std::invalid_argument("Cannot spawn entity with an empty index.");
@@ -314,7 +312,7 @@ struct EntityListImpl : EntityList {
         auto entity = entityregentry->spawn(index);
         if (!entity)
             throw BadEntityRegistry(
-                string("While spawning " + string(id) + ": " + get_dynamic_name<RegistryEntry>(*entityregentry) +
+                string("While spawning " + string(id) + ": " + get_dynamic_name<RegEntry>(*entityregentry) +
                        ".spawn(\"" + index + "\") returned nullptr!"));
         entity->spawn(*parent->application);
         loaded_entities[index] = std::move(entity);

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <world/blocks/main.hpp>
-#include <world/entities/entity.hpp>
+#include <world/entities/main.hpp>
 #include <world/blocks/templates/breakable.hpp>
 #include <world/blocks/templates/placeable.hpp>
 

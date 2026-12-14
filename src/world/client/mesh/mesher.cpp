@@ -455,7 +455,7 @@ struct WorldMesherImpl : WorldMesher {
             destination.covers |= baked.covers;
         };
 
-        for (const auto& [index, entry] : blockregistry->entries) {
+        for (const auto& [index, entry] : blockregistry->entries_uint) {
             const auto* block = dynamic_cast<const Block*>(entry.get());
             if (!block) continue;
 
@@ -501,7 +501,7 @@ struct WorldMesherImpl : WorldMesher {
                     }
                 }
             } catch (const exception& e) {
-                console.err << "Failed to read blockstate for " << block->resid << ":\n" << e.what();
+                console.err << "Failed to read blockstate for " << block->name << ":\n" << e.what();
             }
 
             // A blockstate may legitimately produce no geometry (air). Only use the
@@ -517,7 +517,7 @@ struct WorldMesherImpl : WorldMesher {
                 } else {
                     // Last resort for blocks without assets: a cube using the block's
                     // own texture, never another block's texture.
-                    string texture_id = block->resid;
+                    string texture_id = block->name;
                     if (const auto colon = texture_id.find(':'); colon != string::npos)
                         texture_id = texture_id.substr(0, colon + 1) + "block/" + texture_id.substr(colon + 1);
                     else

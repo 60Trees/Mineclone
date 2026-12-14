@@ -6,8 +6,10 @@
         "sdl3",
         "glm",
         "boost-multiprecision",
+        "boost-bimap",
         "minizip-ng",
         "stb",
-        "nlohmann-json"
+        "nlohmann-json",
+        "quickjs-ng"
     ]
 }

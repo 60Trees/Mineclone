@@ -122,6 +122,7 @@ find_package(glm CONFIG REQUIRED)
 find_package(minizip-ng CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(qjs CONFIG REQUIRED)
 
 FetchContent_Declare(
     glad
@@ -179,7 +180,9 @@ target_link_libraries(
         MINIZIP::minizip-ng
         nlohmann_json::nlohmann_json
         FastNoise
+        qjs
 )
+
 
 target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/src/"

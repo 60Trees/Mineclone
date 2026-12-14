@@ -1,9 +1,12 @@
 #include <glm/trigonometric.hpp>
-#include <world/entities/entity.hpp>
+#include <world/entities/main.hpp>
 #include <base/fps_handler.hpp>
 #include <base/controls.hpp>
 #include <world/server/worldgen/main.hpp>
 #include "triolib.hpp"
+#include "world/client/main.hpp"
+#include "world/client/mesh/main.hpp"
+#include "world/shared.hpp"
 #include <world/server/worldgen/main.hpp>
 
 using namespace std;
@@ -96,6 +99,36 @@ struct Player : Entity {
         pos.x = 1.0;
         pos.z = 1.0;
         pos.y = w.getmod<WorldGen>().get_height_at(1, 1).convert_to<double>() + 2.0;
+    }
+
+    void tick(triolib::Application& app) override {
+        auto& client = app.get_subapp<WorldClient>();
+        shared_lock __(client.chunks_mutex);
+        const int chunkwidth = client.host->lod_descriptors[0].width;
+        int bx = static_cast<int>(floor(pos.x));
+        int by = static_cast<int>(floor(pos.y));
+        int bz = static_cast<int>(floor(pos.z));
+        auto floor_div = [](int a, int b) {
+            int q = a / b;
+            int r = a % b;
+            return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;
+        };
+        auto floor_mod = [](int a, int b) {
+            int r = a % b;
+            return r < 0 ? r + b : r;
+        };
+        ChunkPos own_chunk_pos = {floor_div(bx, chunkwidth), floor_div(by, chunkwidth), floor_div(bz, chunkwidth)};
+        {
+            if (!client.chunks.contains(ChunkIndex{own_chunk_pos, 0})) return;
+            auto own_chunk = client.chunks.at(ChunkIndex{own_chunk_pos, 0});
+            unique_lock __(own_chunk->mutex);
+            own_chunk->write(floor_mod(bx, chunkwidth), floor_mod(by, chunkwidth), floor_mod(bz, chunkwidth),
+                {app.get_subapp<RegistryList>().get_registry("minecraft:block").get_index("minecraft:dirt"), 0});
+        }
+
+        auto& mesh_handler = client.getmod<WorldMeshHandler>();
+        unique_lock __(mesh_handler.chunks_to_mesh_mutex);
+        mesh_handler.chunks_to_mesh.emplace_front(own_chunk_pos, 0);
     }
 
     double camera_priority(Application&) const override { return 1.0; }

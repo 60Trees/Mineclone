@@ -1,7 +1,6 @@
 #pragma once
 
 #include <any>
-#include <cstdint>
 #include <functional>
 #include <glm/common.hpp>
 #include <memory>
@@ -134,7 +133,9 @@ struct EntityRegistry : Registry {
     std::string get_regid() const override { return "minecraft:entity"; }
 };
 
-struct EntityRegEntry : RegistryEntry {
+struct EntityRegEntry : RegEntry {
+    using RegEntry::RegEntry;
+
     virtual std::unique_ptr<Entity> spawn(EntityIDX index) = 0;
     virtual std::unique_ptr<Entity> spawn(const nlohmann::json& data, triolib::Application& app) = 0;
 };
@@ -207,6 +208,8 @@ struct BadEntityRegistry : EntityList::Error {
      * Or it can use the `defaultEntityClass` macro, which will generate these constructors for you.    \
      */                                                                                                 \
     struct classname##RegEntry : EntityRegEntry {                                                       \
+        classname##RegEntry(std::string entry_name, RegistryUint entry_id)                              \
+            : EntityRegEntry(std::move(entry_name), entry_id) {}                                        \
         std::unique_ptr<Entity> spawn(EntityIDX index) override {                                       \
             auto retval = make_unique<classname>(__resid);                                              \
             retval->index = std::move(index);                                                           \

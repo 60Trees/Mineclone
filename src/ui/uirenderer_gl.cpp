@@ -370,6 +370,9 @@ struct UI_RendererGl : BaseRenderer {
         }
 
         glDisable(GL_DEPTH_TEST);
+        // WorldGlRenderer leaves back-face culling enabled, and the UI quads are wound
+        // clockwise in NDC, so without this every UI triangle is culled.
+        glDisable(GL_CULL_FACE);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         shaderProgram.use();

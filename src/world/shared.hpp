@@ -24,7 +24,7 @@
 
 #include <world/blocks/main.hpp>
 #include <world/items/main.hpp>
-#include <world/entities/entity.hpp>
+#include <world/entities/main.hpp>
 
 struct WorldEditor;
 

@@ -1,180 +1,130 @@
 /**
- * @author 60Trees (github.com/60Trees)
- * @brief Minecraft registry implementation
- * for C++
- * https://minecraft.wiki/w/Identifier#Java_Edition_usage
- *
- * ## Names
- * - ID / Identifier: a namespace-path pair, e.g. `minecraft:stone`
- * - Reg / Registry: a collection of IDs, e.g. items or blocks
- * - RegEntry / RegistryEntry / Res / Resource: an entry in a registry, e.g.
- * stone or oak log
- * - Index / Idx: A number associated with a resource. E.g grass = 0, dirt = 1, etc
- *
- * These names will be mixed in the code, e.g RegID = the ID of a registry,
- * ResID = the ID of a resource, etc.
+ * @file registry/registry.hpp
+ * @brief A system for registering and managing various
+ * stuff. See details
+ * @author 60Trees_ (github.com/60Trees)
+ * @details
+ * This is very complicated, and I will try my best explaining it.
+ * It lets me make these registerable objects (e.g blocks / items).
+ * TODO: Explain more
  */
+
 #pragma once
 
+#include <triolib.hpp>
+
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
-#include <memory>
-#include <triolib.hpp>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <boost/bimap.hpp>
+
+using RegistryUint = uint16_t;
+constexpr static RegistryUint RegistryNull = std::numeric_limits<RegistryUint>::max();
+constexpr static RegistryUint RegistryBegin = 0;
+static_assert(std::is_unsigned<RegistryUint>::value, "RegistryUint must be unsigned");
 
 using Identifier = std::string;
 using IdentifierView = std::string_view;
 
-using RegistryUint = uint16_t;
-constexpr static auto RegistryNull = std::numeric_limits<RegistryUint>::max();
+struct RegEntry {
+    virtual ~RegEntry() = default;
+    virtual std::string vname() const { return get_dynamic_name(*this); }
 
-/// e.g `resid=minecraft:stone`, `regid=minecraft:block`
-struct RawRegistryEntry {
-    /**
-     * @brief The identifier of the registry entry
-     * for example, `"minecraft:stone"` or `"minecraft:oak_log"`
-     */
-    Identifier resid;
+    RegEntry() : id(RegistryNull) {}
+    RegEntry(std::string name, RegistryUint id) : name(std::move(name)), id(id) {}
 
-    /**
-     * @brief The type of the registry entry
-     * for example, `"minecraft:item"` or `"minecraft:worldgen/biome"`
-     */
-    Identifier regid;
+    /// @brief The identifier of this entry, e.g `minecraft:stone`.
+    virtual IdentifierView get_resid() const { return name; }
+    /// @brief The index of this entry within its registry.
+    virtual RegistryUint get_residx() const { return id; }
 
-    RawRegistryEntry(Identifier resid, Identifier regid) : resid(std::move(resid)), regid(std::move(regid)) {}
-
-    bool operator<(const RawRegistryEntry& other) const {
-        if (regid != other.regid) return regid < other.regid;
-
-        return resid < other.resid;
-    }
+    const std::string name;
+    const RegistryUint id;
 };
 
-/**
- * @brief Contains a \ref RawRegistryEntry and a unique index.
- * @note Is virtual
- */
-struct RegistryEntry {
-    virtual ~RegistryEntry() = default;
+/// @brief Kept as an alias for code written before the registry rewrite.
+using RegistryEntry = RegEntry;
 
-    /**
-     * @brief The identifier of the resource entry
-     * for example, `"minecraft:stone"` or `"minecraft:oak_log"`
-     */
-    Identifier resid;
+using RegEntryFactory = std::shared_ptr<RegEntry> (*)(std::string&& name, RegistryUint id);
 
-    virtual IdentifierView get_resid() const { return resid; }
-
-    /**
-     * @brief A number associated with the resource. E.g grass = 0, dirt = 1, etc
-     * @detail
-     * It is unique within the registry and will be automatically
-     * assigned when loaded.
-     * @note Do not touch plz
-     */
-    RegistryUint resindex;
-
-    virtual RegistryUint get_residx() const { return resindex; }
-};
-
-std::map<RawRegistryEntry, std::unique_ptr<RegistryEntry> (*)()>& registry_entry_constructors();
-std::vector<std::string>& registry_entry_errors();
-
-/// Resource entry
-#define RESENTRY(classname, __resid, __regid)                                                                  \
-    ;                                                                                                          \
-    run_before_main {                                                                                          \
-        /**                                                                                                    \
-         *  TODO: Replace warn with a priority system (double).                                                \
-         *  Higher priority = overrides potential lower priority.                                              \
-         */                                                                                                    \
-        if (registry_entry_constructors().contains({__resid, __regid})) {                                      \
-            registry_entry_errors().push_back(                                                                 \
-                "Duplicate registry entry: " + std::string(__resid) + " in registry " + std::string(__regid)); \
-        }                                                                                                      \
-        registry_entry_constructors()[{__resid, __regid}] = []() -> std::unique_ptr<RegistryEntry> {           \
-            auto retval = std::make_unique<classname>();                                                       \
-            retval->resid = __resid;                                                                           \
-            return retval;                                                                                     \
-        };                                                                                                     \
-    }
-
-/**
- * @brief A registry, which is a collection of registry entries.
- * It is a base class for all registries.
- * @note Call `Registry::init()` to load all the entries in the registry.
- * Also call `Registry::quit()` to unload all the entries in the registry.
- *
- * No looping allowed.
- */
 struct Registry : triolib::Module {
     tClass;
-    virtual ~Registry() = default;
 
-    /// e.g `minecraft:block`
-    std::string regid;
+    bool enabled = false;
 
-    std::map<RegistryUint, std::unique_ptr<RegistryEntry>> entries;
+    /// @brief For example, `minecraft:block`.
+    std::string name;
+
+    /// @brief Reserved indices for this registry, supplied by the world before it is enabled.
+    boost::bimap<std::string, RegistryUint> reservations{};
+
+    /// @brief The identifier of this registry, e.g `minecraft:block`.
     virtual std::string get_regid() const = 0;
-    RegistryUint get_index(IdentifierView resid) const {
-        for (auto& [idx, entry] : entries) {
-            if (entry->resid == resid) return idx;
-        }
-        return RegistryNull;
-    }
 
-    inline RegistryEntry& get_entry(RegistryUint idx) const {
-        if (!entries.contains(idx)) throw std::out_of_range("Registry entry index not found: " + std::to_string(idx));
-        return *entries.at(idx);
-    }
-    inline RegistryEntry& get_entry(IdentifierView resid) const {
-        for (auto& [idx, entry] : entries)
-            if (entry->resid == resid) return *entry;
-        throw std::out_of_range("Registry entry not found: " + std::string(resid));
-    }
-
-    inline bool has_entry(RegistryUint idx) const { return entries.contains(idx); }
-    inline bool has_entry(IdentifierView resid) const {
-        for (auto& [idx, entry] : entries)
-            if (entry->resid == resid) return true;
-        return false;
-    }
-
-    /**
-     * @brief Makes certain IDs reserved.
-     *
-     * @detail
-     * For example, if a world saves all `minecraft:grass` blocks as `2`,
-     * then it will be added to this map in a sort of reservation system.
-     * So the only thing allowed to be `2` is `minecraft:grass` and nothing else.
-     */
-    std::map<Identifier, RegistryUint> residx_reservations{};
-
-    /**
-     * @brief Gets the next empty index for a given resource ID.
-     * @param resid The resource ID to get the next empty index for.
-     * @return The next empty index for the given resource ID.
-     * @throws std::logic_error if the registry is full or if the resource ID is already taken.
-     */
-    RegistryUint get_empty_index(std::string resid) const;
-
-    void init() override {
-        quit();
-        regid = get_regid();
-        for (auto& [raw, constructor] : registry_entry_constructors()) {
-            if (raw.regid == this->regid) {
-                auto entry = constructor();
-                auto i = get_empty_index(entry->resid);
-                entry->resindex = i;
-                entries[i] = std::move(entry);
-            }
-        }
-    }
+    void init() override;
     void loop() override final {}
-    void quit() override { entries.clear(); }
+    void quit() override;
+
+    /// @brief For example, if a world stores grass blocks as #4, then put {4, "grass"} in the reservations map.
+    /// @note Disabled if already enabled.
+    virtual void enable(const boost::bimap<std::string, RegistryUint>& reservations);
+
+    virtual RegistryUint get_id(
+        const std::string& name, const boost::bimap<std::string, RegistryUint>& reservations) const;
+
+    /// @brief Disables the registry, clearing all entries.
+    virtual void disable();
+
+    inline RegEntry& operator[](std::string_view key) { return *entries_name.at(std::string(key)); }
+    inline const RegEntry& operator[](std::string_view key) const { return *entries_name.at(std::string(key)); }
+    inline RegEntry& operator[](RegistryUint key) { return *entries_uint.at(key); }
+    inline const RegEntry& operator[](RegistryUint key) const { return *entries_uint.at(key); }
+
+    inline bool has_entry(std::string_view key) const { return entries_name.contains(std::string(key)); }
+    inline bool has_entry(RegistryUint key) const { return entries_uint.contains(key); }
+
+    inline RegEntry& get_entry(std::string_view key) { return *entries_name.at(std::string(key)); }
+    inline const RegEntry& get_entry(std::string_view key) const { return *entries_name.at(std::string(key)); }
+    inline RegEntry& get_entry(RegistryUint key) { return *entries_uint.at(key); }
+    inline const RegEntry& get_entry(RegistryUint key) const { return *entries_uint.at(key); }
+
+    /// @brief Gets the index for an entry, or \ref RegistryNull if it does not exist.
+    RegistryUint get_index(std::string_view key) const;
+
+    /// @brief Checks whether an entry name is registered (or queued to be registered).
+    virtual bool has_registry(std::string_view key);
+
+    /// @brief Adds (or queues) an entry to this registry.
+    virtual void add_registry(std::string&& name, RegEntryFactory&& factory, double priority = 1);
+
+    /// @brief Removes (or unqueues) an entry from this registry.
+    virtual void remove_registry(std::string&& name);
+
+    std::unordered_map<RegistryUint, std::shared_ptr<RegEntry>> entries_uint{};
+    std::unordered_map<std::string, std::shared_ptr<RegEntry>> entries_name{};
+    boost::bimap<std::string, RegistryUint> id_map{};
+
+    static void register_entry(std::string_view registry_name, std::string_view regentry_name,
+        RegEntryFactory entry_factory, double priority = 0.0);
+};
+
+struct RegistryList : triolib::SubApp {
+    tClass;
+
+    /// @brief Reserved indices, keyed by registry identifier (e.g `minecraft:block`).
+    std::map<std::string, boost::bimap<std::string, RegistryUint>> reservations{};
+
+    virtual Registry& operator[](const std::string& registry_name) = 0;
+
+    inline Registry& get_registry(std::string_view registry_name) { return (*this)[std::string(registry_name)]; }
 };
 
 #define registryClass(_regid)                                \
@@ -184,28 +134,12 @@ struct Registry : triolib::Module {
 
 #define REGISTRY(classname) REGISTER_MOD(classname, RegistryList)
 
-/**
- * @brief A collection of registries.
- */
-struct RegistryList : triolib::SubApp {
-    tClass;
-
-    void init() override = 0;
-    void loop() final override {}
-    void quit() override = 0;
-
-    std::map<RawRegistryEntry, RegistryUint> residx_reservations{};
-    std::vector<Registry*> registries;
-
-    /// @note Safe to call multiple times
-    virtual void unload_all() = 0;
-
-    /// @note Safe to call multiple times
-    virtual void load_all() = 0;
-
-    /// @note Safe to call multiple times
-    inline void reload_all() {
-        unload_all();
-        load_all();
+/// @brief Registers a registry entry that is constructed with its name and index.
+#define RESENTRY(classname, __resid, __regid)                                                                    \
+    ;                                                                                                            \
+    run_before_main {                                                                                            \
+        ::Registry::register_entry(                                                                              \
+            __regid, __resid, [](std::string&& entry_name, RegistryUint entry_id) -> std::shared_ptr<RegEntry> { \
+                return std::make_shared<classname>(std::move(entry_name), entry_id);                             \
+            });                                                                                                  \
     }
-};

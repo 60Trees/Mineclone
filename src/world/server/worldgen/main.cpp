@@ -15,6 +15,7 @@
 #include <cmath>
 #include <mutex>
 #include <random>
+#include <string>
 #include <vector>
 #include "world/blocks/main.hpp"
 
@@ -58,13 +59,77 @@ namespace {
     inline double normalize_noise(float raw_val) {
         return std::clamp(static_cast<double>(raw_val) * 0.5 + 0.5, -1.0, 1.0);
     }
+
+    // Density curve settings. `distance` is measured in blocks from the height layer:
+    // positive below the surface, negative above it.
+    //
+    // `FractalFBm` output is fairly quiet: measured over a 32^3 chunk it stays within
+    // roughly [-0.35, 0.28] with a standard deviation near 0.13. The raw values are
+    // therefore scaled up before being compared against the density curve, otherwise the
+    // 3D term can never overpower the rock density and the terrain looks purely 2D.
+    /// Scale applied to the raw 3D noise to bring its spread up to roughly +-1.
+    constexpr double cave_amplitude = 4.0;
+    /// Hard limit on the scaled noise so a rare outlier octave cannot punch huge shafts.
+    constexpr double cave_clamp = 1.55;
+    /// Wavelength, in blocks, of the coarsest cave octave.
+    constexpr float cave_scale = 48.0f;
+    /// Resolution of the sampled 3D noise grid, in blocks per cell at LOD 0. The noise is
+    /// trilinearly interpolated between cells, so this trades small-scale detail for
+    /// generation speed. 2 keeps caves reasonably detailed without sampling every block.
+    constexpr int cave_cell_size = 2;
+
+    /// @brief Control points of the density curve, sorted by signed distance.
+    /// @detail The curve is deliberately steep next to the surface, so the 3D noise only
+    /// nudges the surface a couple of blocks, then flattens out with depth. Combined with
+    /// the noise, the result is a solid crust with occasional openings, progressively
+    /// larger cave systems below, and sealed air above.
+    struct DensityPoint {
+        double distance;
+        double density;
+    };
+    constexpr std::array<DensityPoint, 16> density_points = {{
+        {-1.0e9, -2.2},  // deep air is always sealed
+        {-14.0, -1.9},
+        {-8.0, -1.2},
+        {-4.0, -0.6},
+        {-1.5, 0.0},  // the height layer sits approximately here
+        {0.0, 0.45},  // top solid block of the old heightmap terrain
+        {4.0, 0.95},  // dense crust: only the strongest noise carves a hole
+        {9.0, 0.80},
+        {16.0, 0.52},
+        {26.0, 0.25},
+        {40.0, 0.02},  // caves become common
+        {60.0, -0.22},
+        {90.0, -0.45},
+        {140.0, -0.60},
+        {220.0, -0.66},  // very deep: mostly open cavern with pillars
+        {1.0e9, -0.68},
+    }};
+
+    /// @brief Maps the signed distance to the surface to a terrain density.
+    inline double density_curve(double distance) {
+        if (distance <= density_points.front().distance) return density_points.front().density;
+        if (distance >= density_points.back().distance) return density_points.back().density;
+
+        for (size_t i = 1; i < density_points.size(); ++i) {
+            const DensityPoint& a = density_points[i - 1];
+            const DensityPoint& b = density_points[i];
+            if (distance <= b.distance) {
+                const double t = (distance - a.distance) / (b.distance - a.distance);
+                return a.density + (b.density - a.density) * t;
+            }
+        }
+        return density_points.back().density;
+    }
 }  // namespace
 
 struct WorldGenImpl : WorldGen {
     tImplClass(WorldGen);
 
     FastNoise::SmartNode<FastNoise::Perlin> perlin;
+    FastNoise::SmartNode<FastNoise::FractalFBm> cave_noise;
     int seed = 0;
+    int cave_seed = 0;
 
     void loop() override {}
     void quit() override {}
@@ -132,10 +197,17 @@ struct WorldGenImpl : WorldGen {
     void init() override {
         perlin = FastNoise::New<FastNoise::Perlin>();
 
+        cave_noise = FastNoise::New<FastNoise::FractalFBm>();
+        cave_noise->SetSource(FastNoise::New<FastNoise::Perlin>());
+        cave_noise->SetOctaveCount(3);
+        cave_noise->SetLacunarity(2.0f);
+        cave_noise->SetGain(0.5f);
+
         std::random_device rd;
         std::mt19937_64 rng(rd());
         const uint64_t full_seed = rng();
         seed = static_cast<int>(full_seed ^ (full_seed >> 32));
+        cave_seed = seed ^ static_cast<int>(0x9e3779b9u);
         console.log << "Seed: " << full_seed;
 
         blockregistry = &parent->application->get_subapp<RegistryList>().getmod<BlockRegistry>();
@@ -157,6 +229,10 @@ struct WorldGenImpl : WorldGen {
         // Thread-local buffers avoid heap allocations on every chunk call regardless of chunk size
         thread_local std::vector<float> noise_grid;
         thread_local std::vector<double> height_grid;
+        thread_local std::vector<float> cave_grid;
+        thread_local std::vector<float> cave_x;
+        thread_local std::vector<float> cave_y;
+        thread_local std::vector<float> cave_z;
 
         const size_t area = static_cast<size_t>(width) * static_cast<size_t>(width);
         noise_grid.resize(area);
@@ -198,20 +274,85 @@ struct WorldGenImpl : WorldGen {
                 height_grid[i] += normalize_noise(noise_grid[i]) * octave.amplitude;
             }
         }
+
+        // Sample the 3D cave noise on a coarse grid and interpolate between cells. This
+        // gives connected cave systems while avoiding a full noise evaluation per block.
+        const int cave_nodes = width / cave_cell_size + 1;
+        const size_t cave_node_volume =
+            static_cast<size_t>(cave_nodes) * static_cast<size_t>(cave_nodes) * static_cast<size_t>(cave_nodes);
+        cave_grid.resize(cave_node_volume);
+        cave_x.resize(cave_node_volume);
+        cave_y.resize(cave_node_volume);
+        cave_z.resize(cave_node_volume);
+
+        const float cave_frequency = 1.0f / cave_scale;
+        const long long cave_wrap_period = 65536LL * static_cast<long long>(cave_scale);
+        const long long start_x = chunk_base_x % cave_wrap_period;
+        const long long start_y = chunk_base_y % cave_wrap_period;
+        const long long start_z = chunk_base_z % cave_wrap_period;
+
+        {
+            const long long node_step = static_cast<long long>(cave_cell_size) * scalar;
+            size_t i = 0;
+            for (int z = 0; z < cave_nodes; ++z) {
+                for (int y = 0; y < cave_nodes; ++y) {
+                    for (int x = 0; x < cave_nodes; ++x, ++i) {
+                        cave_x[i] =
+                            static_cast<float>(start_x + static_cast<long long>(x) * node_step) * cave_frequency;
+                        cave_y[i] =
+                            static_cast<float>(start_y + static_cast<long long>(y) * node_step) * cave_frequency;
+                        cave_z[i] =
+                            static_cast<float>(start_z + static_cast<long long>(z) * node_step) * cave_frequency;
+                    }
+                }
+            }
+        }
+
+        cave_noise->GenPositionArray3D(cave_grid.data(), static_cast<int>(cave_node_volume), cave_x.data(),
+            cave_y.data(), cave_z.data(), 0.0f, 0.0f, 0.0f, cave_seed);
+
+        const auto node_index = [cave_nodes](int x, int y, int z) {
+            return static_cast<size_t>(x) + static_cast<size_t>(y) * cave_nodes +
+                   static_cast<size_t>(z) * cave_nodes * cave_nodes;
+        };
+        const auto sample_cave = [&](int x, int y, int z) {
+            return std::clamp(static_cast<double>(cave_grid[node_index(x, y, z)]), -1.0, 1.0);
+        };
+        const auto lerp = [](double a, double b, double t) { return a + (b - a) * t; };
+
         for (int z = 0; z < width; ++z) {
+            const int nz = z / cave_cell_size;
+            const double tz = static_cast<double>(z % cave_cell_size) / cave_cell_size;
+
             for (int x = 0; x < width; ++x) {
+                const int nx = x / cave_cell_size;
+                const double tx = static_cast<double>(x % cave_cell_size) / cave_cell_size;
                 const long long world_x = chunk_base_x + static_cast<long long>(x) * scalar;
                 const long long world_z = chunk_base_z + static_cast<long long>(z) * scalar;
 
                 // Preserve your x == 0 || z == 0 axis rule
-                const long long height =
-                    (world_x == 0 || world_z == 0)
-                        ? 0LL
-                        : static_cast<long long>(std::floor(height_grid[static_cast<size_t>(z) * width + x]));
+                const double surface_height =
+                    (world_x == 0 || world_z == 0) ? 0.0 : std::floor(height_grid[static_cast<size_t>(z) * width + x]);
 
                 for (int y = 0; y < width; ++y) {
+                    const int ny = y / cave_cell_size;
+                    const double ty = static_cast<double>(y % cave_cell_size) / cave_cell_size;
                     const long long world_y = chunk_base_y + static_cast<long long>(y) * scalar;
-                    result.write(x, y, z, world_y < height ? test_block : air);
+
+                    // Trilinear interpolation of the surrounding noise cells.
+                    const double x00 = lerp(sample_cave(nx, ny, nz), sample_cave(nx + 1, ny, nz), tx);
+                    const double x10 = lerp(sample_cave(nx, ny + 1, nz), sample_cave(nx + 1, ny + 1, nz), tx);
+                    const double x01 = lerp(sample_cave(nx, ny, nz + 1), sample_cave(nx + 1, ny, nz + 1), tx);
+                    const double x11 = lerp(sample_cave(nx, ny + 1, nz + 1), sample_cave(nx + 1, ny + 1, nz + 1), tx);
+                    const double y0 = lerp(x00, x10, ty);
+                    const double y1 = lerp(x01, x11, ty);
+                    const double cave = lerp(y0, y1, tz);
+
+                    // Positive below the height layer, negative above it. The extra half
+                    // block centres the density curve on the block rather than its corner.
+                    const double distance = surface_height - (static_cast<double>(world_y) + 0.5);
+                    const double cave_signal = std::clamp(cave * cave_amplitude, -cave_clamp, cave_clamp);
+                    result.write(x, y, z, density_curve(distance) + cave_signal > 0.0 ? test_block : air);
                 }
             }
         }

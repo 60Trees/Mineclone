@@ -1,7 +1,8 @@
 #pragma once
 
 #include <world/blocks/main.hpp>
-#include <world/entities/entity.hpp>
+#include <world/entities/main.hpp>
+#include <world/server/main.hpp>
 
 /// @brief A collection of blocks or block templates
 namespace minecraft::Blocks {
