@@ -70,20 +70,17 @@ struct WorldClientDebugImpl : WorldClient::Module {
         debug_screen->show_at(DebugScreen::Corner::BottomLeft, "Generated", format_rate(stats.generated_per_second));
         debug_screen->show_at(DebugScreen::Corner::BottomLeft, "Loaded", format_rate(stats.loaded_per_second));
         debug_screen->show_at(DebugScreen::Corner::BottomLeft, "Picked", format_rate(stats.picked_per_second));
-        debug_screen->show_at(
-            DebugScreen::Corner::BottomLeft, "Mesh queue", to_string(stats.mesh_queue.load()));
-        debug_screen->show_at(
-            DebugScreen::Corner::BottomLeft, "Gen queue", to_string(stats.generation_queue.load()));
+        debug_screen->show_at(DebugScreen::Corner::BottomLeft, "Mesh queue", to_string(stats.mesh_queue.load()));
+        debug_screen->show_at(DebugScreen::Corner::BottomLeft, "Gen queue", to_string(stats.generation_queue.load()));
         debug_screen->show_at(DebugScreen::Corner::BottomLeft, "Chunks", to_string(chunk_count));
         debug_screen->show_at(DebugScreen::Corner::BottomLeft, "Meshes", to_string(mesh_count));
-        debug_screen->show_at(
-            DebugScreen::Corner::BottomLeft, "Avg mesh", format_average(stats.mesh_time.snapshot()));
+        debug_screen->show_at(DebugScreen::Corner::BottomLeft, "Avg mesh", format_average(stats.mesh_time.snapshot()));
         debug_screen->show_at(
             DebugScreen::Corner::BottomLeft, "Avg generate", format_average(stats.generation_time.snapshot()));
-        debug_screen->show_at(
-            DebugScreen::Corner::BottomLeft, "Avg pick", format_average(stats.pick_time.snapshot()));
+        debug_screen->show_at(DebugScreen::Corner::BottomLeft, "Avg pick", format_average(stats.pick_time.snapshot()));
 
         const auto recent = stats.recent();
+        // if (false)
         for (size_t i = 0; i < ChunkLoadStats::recent_limit; ++i) {
             const string key = "Recent " + to_string(i + 1);
             if (i >= recent.size()) {
@@ -95,7 +92,7 @@ struct WorldClientDebugImpl : WorldClient::Module {
             const string value = "L" + to_string(mesh.index.lod) + " (" + to_string(mesh.index.pos.x) + ", " +
                                  to_string(mesh.index.pos.y) + ", " + to_string(mesh.index.pos.z) + ") " +
                                  format_seconds(mesh.seconds);
-            debug_screen->show_at(DebugScreen::Corner::TopLeft, key, value);
+            // debug_screen->show_at(DebugScreen::Corner::TopLeft, key, value);
         }
     }
 } REGISTER_MOD(WorldClientDebugImpl, WorldClient);

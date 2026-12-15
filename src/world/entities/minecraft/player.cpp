@@ -102,6 +102,7 @@ struct Player : Entity {
     }
 
     void tick(triolib::Application& app) override {
+        return;
         auto& client = app.get_subapp<WorldClient>();
         shared_lock __(client.chunks_mutex);
         const int chunkwidth = client.host->lod_descriptors[0].width;

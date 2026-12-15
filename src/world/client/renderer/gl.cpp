@@ -1,3 +1,4 @@
+#include <chrono>
 #include <renderer/renderer.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -14,6 +15,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include "triolib.hpp"
+#include "ui/debug_screen.hpp"
 
 namespace {
     GLuint compile_shader(GLenum type, const char* source) {
@@ -239,17 +242,18 @@ struct WorldGlRenderer : BaseRenderer {
         chunk_offset_location = glGetUniformLocation(program, "chunk_offset");
         chunk_scale_location = glGetUniformLocation(program, "chunk_scale");
         block_atlas_location = glGetUniformLocation(program, "block_atlas");
+    }
+
+    void loop() override {
         // 1. Enable face culling (disabled by default)
         glEnable(GL_CULL_FACE);
 
         // 2. Choose which faces to discard (GL_BACK is the default)
-        glCullFace(GL_BACK); // Options: GL_BACK, GL_FRONT, GL_FRONT_AND_BACK
+        glCullFace(GL_BACK);  // Options: GL_BACK, GL_FRONT, GL_FRONT_AND_BACK
 
         // 3. Define which winding order counts as the front face (GL_CCW is the default)
-        glFrontFace(GL_CCW); // Options: GL_CCW, GL_CW
-    }
-
-    void loop() override {
+        glFrontFace(GL_CCW);  // Options: GL_CCW, GL_CW
+        auto start_loop = std::chrono::high_resolution_clock::now();
         auto* world = renderer->application->get_subapp_ptr<WorldClient>();
         if (!world) return;
         auto* meshes = world->find_mod<WorldMeshHandler>();
@@ -358,6 +362,9 @@ struct WorldGlRenderer : BaseRenderer {
             return !ancestor_covers(index);
         };
 
+        double draw_call_ms = 0.0;
+        size_t draw_call_count = 0;
+
         for (const auto& [index, mesh] : meshes->chunk_meshes) {
             if (mesh.vertices.empty()) continue;
 
@@ -385,12 +392,20 @@ struct WorldGlRenderer : BaseRenderer {
             const GpuMesh& gpu = gpu_meshes.at(index);
             if (gpu.count == 0) continue;
 
+            auto begin = std::chrono::high_resolution_clock::now();
             glBindVertexArray(gpu.vao);
             glUniform3f(chunk_offset_location, origin_x, origin_y, origin_z);
             glUniform1f(chunk_scale_location, scale);
             glDrawArrays(GL_TRIANGLES, 0, gpu.count);
+            auto end = std::chrono::high_resolution_clock::now();
+            draw_call_ms += std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count() * 0.000001;
+            draw_call_count++;
         }
         glBindVertexArray(0);
+
+        auto& dbg = this->_parent_module->parent->application->get_subapp<::DebugScreen>();
+        dbg.show_at(DebugScreen::Corner::TopLeft, "Draw call total", std::to_string(draw_call_ms));
+        dbg.show_at(DebugScreen::Corner::TopLeft, "Draw call runs", std::to_string(draw_call_count));
 
         // Free GPU buffers for chunks whose meshes no longer exist.
         for (auto it = gpu_meshes.begin(); it != gpu_meshes.end();) {
@@ -402,6 +417,10 @@ struct WorldGlRenderer : BaseRenderer {
             if (it->second.vao) glDeleteVertexArrays(1, &it->second.vao);
             it = gpu_meshes.erase(it);
         }
+        auto end_loop = std::chrono::high_resolution_clock::now();
+        dbg.show_at(DebugScreen::Corner::TopLeft, "Draw call render time",
+            std::to_string(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(end_loop - start_loop).count() * 0.000001));
     }
 
     void quit() override {
