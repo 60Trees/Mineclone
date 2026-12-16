@@ -14,8 +14,8 @@
 #include <utils/position.hpp>
 #include <triolib.hpp>
 
-struct WorldGen : triolib::Module {
-    tClass;
+struct WorldGen : triolib::BaseClass {
+    tImplClass(WorldGen, triolib::BaseClass);
 
     virtual BigInt get_height_at(const BigInt& x, const BigInt& z) = 0;
     virtual Chunk generate_chunk(ChunkIndex&) = 0;

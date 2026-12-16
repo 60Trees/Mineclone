@@ -122,7 +122,7 @@ void WorkList::remove_work(std::string_view name) {
 }
 
 struct ThreadPoolImpl : ThreadPool {
-    tImplClass(ThreadPool);
+    tImplClass(ThreadPoolImpl, ThreadPool);
 
     bool run_work() {
         shared_lock __(main_list.listmutex);
@@ -224,7 +224,7 @@ struct ThreadPoolImpl : ThreadPool {
     }
 
     void init() override {
-        SubApp::init();
+        BaseClass::init();
         stopped = false;
         const size_t hw = max<size_t>(1, thread::hardware_concurrency());
         if (thread_count == 0) thread_count = hw > 2 ? static_cast<uint>(hw / 2) : 1;
@@ -234,7 +234,7 @@ struct ThreadPoolImpl : ThreadPool {
 
     void loop() override {
         resize_thread_pool();
-        if (auto* debug = application->get_subapp_ptr<DebugScreen>()) {
+        if (auto* debug = application->find<DebugScreen>()) {
             debug->corner = DebugScreen::Corner::BottomRight;
             const auto usage = thread_work_per_second();
             for (size_t i = 0; i < usage.size(); ++i)
@@ -258,4 +258,4 @@ struct ThreadPoolImpl : ThreadPool {
     void quit() override { shutdown(); }
 };
 
-REGISTER_SUBAPP(ThreadPoolImpl);
+REGISTER_CLASS(ThreadPoolImpl, impl<ThreadPool>);

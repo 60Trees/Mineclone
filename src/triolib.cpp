@@ -4,6 +4,29 @@
 #include <vector>
 
 namespace triolib {
+    std::map<std::string, BaseClassRegistrar>& registry() {
+        static std::map<std::string, BaseClassRegistrar> value;
+        return value;
+    }
+
+    BaseClass::~BaseClass() {
+        // Destroy children in reverse init order so that classes loaded later (and therefore
+        // potentially depending on earlier ones, e.g. work items holding a thread pool's list)
+        // are torn down first.
+        auto erase_child = [&](BaseClass* child) {
+            for (auto it = classes.begin(); it != classes.end(); ++it) {
+                if (it->second.get() == child) {
+                    BaseClassPtr owned = std::move(it->second);
+                    classes.erase(it);
+                    return;
+                }
+            }
+        };
+        for (auto it = init_order.rbegin(); it != init_order.rend(); ++it)
+            if (*it) erase_child(*it);
+        classes.clear();
+    }
+
     // <AI>
     namespace {
         using OrderFn = bool (BaseClass::*)(const BaseClass*) const;
@@ -138,9 +161,13 @@ namespace triolib {
     }  // namespace
 
     void BaseClass::constructor() {
-        classes = construct_children_for(vname());
+        if (constructed) return;
+        constructed = true;
+
+        classes = construct_children_for(*this);
 
         std::vector<BaseClass*> nodes;
+        nodes.reserve(classes.size());
         for (auto& [name, ptr] : classes) nodes.push_back(ptr.get());
 
         auto drop = [&](const std::set<BaseClass*>& removed) {
@@ -166,152 +193,193 @@ namespace triolib {
 
         // Quit order is just std::views::reverse(init_order).
     }
+
+    std::map<std::string, BaseClassPtr> construct_children_for(BaseClass& parent) {
+        // Pick the best matching implementation for every key among the classes that ride on `parent`.
+        struct Choice {
+            BaseClassRegistrar* registrar;
+            double priority;
+        };
+        std::map<std::string, Choice> chosen;
+        for (auto& [name, registrar] : registry()) {
+            if (!registrar.constructor || !registrar.parent_matches) continue;
+            if (!registrar.parent_matches(parent)) continue;
+
+            const std::string key = registrar.impl_name.empty() ? name : registrar.impl_name;
+            auto it = chosen.find(key);
+            if (it == chosen.end() || registrar.constructor_priority > it->second.priority)
+                chosen[key] = {&registrar, registrar.constructor_priority};
+        }
+
+        std::map<std::string, BaseClassPtr> result;
+        for (auto& [key, choice] : chosen) {
+            BaseClassPtr ptr = choice.registrar->constructor(&parent, parent.console);
+            if (!ptr)
+                throw bad_registrar("Registrar for " + key + " returned nullptr in " + parent.vname() +
+                                    ". Probably a developer skill issue");
+            result[key] = std::move(ptr);
+        }
+        return result;
+    }
+
+    BaseClassPtr construct_class(std::string_view class_name) {
+        const std::string key{class_name};
+        BaseClassRegistrar* best = nullptr;
+
+        auto exact = registry().find(key);
+        if (exact != registry().end() && exact->second.constructor) {
+            best = &exact->second;
+        } else {
+            for (auto& [name, registrar] : registry()) {
+                if (!registrar.constructor || registrar.impl_name != key) continue;
+                if (!best || registrar.constructor_priority > best->constructor_priority) best = &registrar;
+            }
+        }
+
+        if (!best)
+            throw bad_registrar("Out of " + std::to_string(registry().size()) + " registered classes, " + key +
+                                " could not be found. What a shame");
+
+        Console& c = get_console(class_name);
+        BaseClassPtr ptr = best->constructor(nullptr, c);
+        if (!ptr)
+            throw bad_registrar("Registrar for " + key + " returned nullptr. Probably a developer skill issue");
+        return ptr;
+    }
+
+    Console& get_console(std::string_view) { return console; }
     // </AI>
 }  // namespace triolib
 
 void triolib::BaseClass::init() {
     if (init_order.empty()) return;
-    std::set<std::string> names_to_remove;
-    for (auto* child : init_order) {
+    std::vector<BaseClass*> order = init_order;
+    std::vector<BaseClass*> to_remove;
+    for (auto* child : order) {
         if (!child) continue;
         try {
             child->init();
         } catch (const std::exception& e) {
-            console.err << "Exception " << get_dynamic_name(e) << "thrown from " << child->vname() << "::init():\n"
+            console.err << "Exception " << get_dynamic_name(e) << " thrown from " << child->vname() << "::init():\n"
                         << e.what();
-            names_to_remove.insert(child->vname());
-            child = nullptr;
+            child->error_cleanup(e, 'i');
+            to_remove.push_back(child);
         }
     }
-    if (!names_to_remove.empty()) {
-        for (const auto& name : names_to_remove) remove_child(name);
-        names_to_remove.clear();
-    }
+    for (auto* child : to_remove) remove_child(child);
 }
 void triolib::BaseClass::loop() {
     if (loop_order.empty()) return;
-    std::set<std::string> names_to_remove;
-    for (auto* child : loop_order) {
+    std::vector<BaseClass*> order = loop_order;
+    std::vector<BaseClass*> to_remove;
+    for (auto* child : order) {
         if (!child) continue;
         if (child->done) {
-            names_to_remove.insert(child->vname());
-            child = nullptr;
+            to_remove.push_back(child);
             continue;
         }
         try {
             child->loop();
         } catch (const std::exception& e) {
-            console.err << "Exception " << get_dynamic_name(e) << "thrown from " << child->vname() << "::loop():\n"
+            console.err << "Exception " << get_dynamic_name(e) << " thrown from " << child->vname() << "::loop():\n"
                         << e.what();
-            names_to_remove.insert(child->vname());
-            child = nullptr;
+            child->error_cleanup(e, 'l');
+            to_remove.push_back(child);
         }
     }
-    if (!names_to_remove.empty()) {
-        for (const auto& name : names_to_remove) remove_child(name);
-        names_to_remove.clear();
-    }
+    for (auto* child : to_remove) remove_child(child);
 }
 void triolib::BaseClass::quit() {
     if (init_order.empty()) return;
-    std::set<std::string> names_to_remove;
-    for (int i = init_order.size(); i >= 0; i--) {
-        auto* child = init_order[i];
+    std::vector<BaseClass*> order = init_order;
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        auto* child = *it;
         if (!child) continue;
         try {
-            child->init();
+            child->quit();
         } catch (const std::exception& e) {
-            console.err << "Exception " << get_dynamic_name(e) << "thrown from " << child->vname() << "::init():\n"
+            console.err << "Exception " << get_dynamic_name(e) << " thrown from " << child->vname() << "::quit():\n"
                         << e.what();
-            names_to_remove.insert(child->vname());
-            child = nullptr;
+            child->error_cleanup(e, 'q');
         }
-    }
-    if (!names_to_remove.empty()) {
-        for (const auto& name : names_to_remove) remove_child(name);
-        names_to_remove.clear();
     }
 }
 
-void triolib::BaseClass::remove_child(std::string_view name) {
-    const auto predicate = [&](BaseClass* c) { return c->vname() == name; };
-    std::erase_if(init_order, predicate);
-    std::erase_if(loop_order, predicate);
-    classes.erase(name.data());
+void triolib::BaseClass::remove_child(BaseClass* child) {
+    std::erase(init_order, child);
+    std::erase(loop_order, child);
+    std::erase_if(classes, [&](const auto& kv) { return kv.second.get() == child; });
 }
 
 triolib::BaseClass& triolib::BaseClass::load(std::string_view name) {
+    const std::string key{name};
     if (name == vname()) throw std::logic_error("What are you doing?! You can't just load yourself, " + vname() + "!");
-    if (classes.contains(name.data())) return *classes.at(name.data());
+    if (auto it = classes.find(key); it != classes.end()) return *it->second;
+
     BaseClassRegistrar* best = nullptr;
-    for (auto& [__, registrar] : class_registry) {
-        if (registrar.impl_name != name) continue;
-        if (registrar.constructor_priority > best->constructor_priority) best = &registrar;
+    for (auto& [registered_name, registrar] : registry()) {
+        if (!registrar.constructor) continue;
+        if (registrar.impl_name != name && registered_name != key) continue;
+        if (!best || registrar.constructor_priority > best->constructor_priority) best = &registrar;
     }
     if (!best)
-        throw std::out_of_range("Out of " + std::to_string(class_registry.size()) + " registered classes, " + vname() +
-                                " could not find the class " + std::string(name) + ". What a shame");
+        throw std::out_of_range("Out of " + std::to_string(registry().size()) + " registered classes, " + vname() +
+                                " could not find the class " + key + ". What a shame");
 
     // shared pointer
     BaseClassPtr ptr = best->constructor(this, console);
 
     if (!ptr)
-        throw bad_registrar("Registrar for " + std::string(name) + " returned nullptr in " + vname() +
+        throw bad_registrar("Registrar for " + key + " returned nullptr in " + vname() +
                             ". Probably a developer skill issue");
-    classes[name.data()] = ptr;
-    return *ptr;
+    BaseClass* raw = ptr.get();
+    classes[key] = std::move(ptr);
+    init_order.push_back(raw);
+    loop_order.push_back(raw);
+    try {
+        raw->init();
+    } catch (...) {
+        remove_child(raw);
+        throw;
+    }
+    return *raw;
 }
 
 namespace triolib {
-    std::map<std::string, BaseClassRegistrar> class_registry;
-    std::map<std::string, std::vector<std::string>> parent_children_map;
     // <AI>
 
     namespace {
         void do_register(std::string_view name, BaseClassConstructor constructor, std::string_view impl_name,
-            std::string_view parent_name, double priority) {
+            std::string_view parent_name, double priority,
+            std::function<bool(const BaseClass&)> parent_matches) {
             if (name.empty()) throw bad_registrar("Cannot register a class with an empty name");
             if (!constructor) throw bad_registrar("Class " + std::string(name) + " registered without a constructor");
             if (name == parent_name)
                 throw bad_registrar(
                     "Class " + std::string(name) + " cannot be its own parent. That's a little messed up");
 
-            // operator[] default-constructs the entry if it is missing. If a child registered first, this
-            // entry may already exist as a placeholder holding `children`, so fill in fields rather than replace.
-            BaseClassRegistrar& self = class_registry[std::string(name)];
-
+            BaseClassRegistrar& self = registry()[std::string(name)];
             if (self.constructor) throw bad_registrar("Class " + std::string(name) + " was registered twice");
 
-            self.impl_name = impl_name;
+            self.name = std::string(name);
+            self.impl_name = std::string(impl_name);
+            self.parent_name = std::string(parent_name);
+            self.parent_matches = std::move(parent_matches);
             self.constructor = std::move(constructor);
             self.constructor_priority = priority;
-
-            if (parent_children_map.contains(impl_name.data())) {
-                for (auto& child_name : parent_children_map.at(name.data())) {
-                    self.children.push_back(&class_registry.at(child_name));
-                }
-            }
-
-            if (!parent_name.empty()) {
-                if (!parent_children_map.contains(parent_name.data())) parent_children_map[parent_name.data()] = {};
-                parent_children_map.at(parent_name.data()).push_back(name.data());
-
-                for (auto& [_, registrar] : class_registry)
-                    if (!registrar.impl_name.empty() && registrar.impl_name == parent_name)
-                        registrar.children.push_back(&self);
-            }
         }
     }  // namespace
 
-    void register_class(std::string_view name, BaseClassConstructor constructor, std::string_view parent_name) {
-        do_register(name, std::move(constructor), "", parent_name, 0.0);
+    void register_class(std::string_view name, BaseClassConstructor constructor, std::string_view parent_name,
+        std::function<bool(const BaseClass&)> parent_matches) {
+        do_register(name, std::move(constructor), "", parent_name, 0.0, std::move(parent_matches));
     }
 
     void register_class_impl(std::string_view name, BaseClassConstructor constructor, std::string_view impl_name,
-        std::string_view parent_name, double priority) {
+        std::string_view parent_name, double priority, std::function<bool(const BaseClass&)> parent_matches) {
         if (impl_name.empty())
             throw bad_registrar("Class " + std::string(name) + ": register_class_impl needs a non-empty impl_name");
-        do_register(name, std::move(constructor), impl_name, parent_name, priority);
+        do_register(name, std::move(constructor), impl_name, parent_name, priority, std::move(parent_matches));
     }
     // </AI>
 }  // namespace triolib

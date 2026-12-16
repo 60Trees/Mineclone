@@ -14,14 +14,14 @@
 using namespace std;
 
 struct DebugScreenImpl : DebugScreen {
-    tImplClass(DebugScreen);
+    tImplClass(DebugScreenImpl, DebugScreen);
 
     map<Corner, Entries> values;
     mutable mutex values_mutex;
 
     void init() override {}
-    void loop() override { SubApp::loop(); }
-    void quit() override { SubApp::quit(); }
+    void loop() override { BaseClass::loop(); }
+    void quit() override { BaseClass::quit(); }
 
     void show(string key, string value) override { show_at(Corner::TopLeft, std::move(key), std::move(value)); }
     void show_at(Corner corner, string key, string value) override {
@@ -41,7 +41,7 @@ struct DebugScreenImpl : DebugScreen {
         const auto it = values.find(corner);
         return it == values.end() ? Entries{} : it->second;
     }
-} REGISTER_SUBAPP(DebugScreenImpl);
+} REGISTER_CLASS(DebugScreenImpl, impl<DebugScreen>);
 
 // assets/minecraft/textures/font/ascii.png
 // grid of 16x16 (= 255, the size of the ASCII table) characters, each 8x8 pixels
@@ -50,7 +50,7 @@ struct DebugScreenImpl : DebugScreen {
 // Italic = move all top vertices right by 0.5px and all bottom vertices left by 0.5px
 // Underline = add a solid line 1 pixel think, character width long, 1 pixel below the character
 struct UI_RendererGl : BaseRenderer {
-    tClass;
+    tImplClass(UI_RendererGl, BaseRenderer);
 
     opengl::VBO vbo;
     opengl::VAO vao;
@@ -395,17 +395,17 @@ struct UI_RendererGl : BaseRenderer {
     }
     void quit() override {}
 
-    bool order_loop_does_go_after(const BaseRenderer* oth) const override { return true; }
+    bool order_loop_goes_after(const triolib::BaseClass* oth) const override { return true; }
 
     ResourceHandler* resource_handler = nullptr;
 } REGISTER_RENDERER_MODULE(
     UI_RendererGl,
     {
-        if (!parent->application->getmod<ResourceHandler>().has_loaded) return false;
+        if (!parent->application->get<ResourceHandler>().has_loaded) return false;
         return true;
     },
     { return renderer->backend == "OpenGL" && renderer->shader_backend == "GLSL"; },
     {
-        retval->resource_handler = &parent->application->getmod<ResourceHandler>();
-        retval->debug_screen = &parent->application->load_subapp<DebugScreen>();
+        retval->resource_handler = &parent->application->get<ResourceHandler>();
+        retval->debug_screen = &parent->application->load<DebugScreen>();
     });

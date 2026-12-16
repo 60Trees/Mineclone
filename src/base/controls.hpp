@@ -100,7 +100,7 @@ struct MouseScrollCtl : PushCtl {
     }
 };
 
-struct Controls : virtual triolib::BaseClass {
+struct Controls : triolib::BaseClass {
     tImplClass(Controls, triolib::BaseClass);
 
     std::map<std::string, std::unique_ptr<Control>> controls;

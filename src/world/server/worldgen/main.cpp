@@ -95,15 +95,15 @@ namespace {
         {-1.5, 0.0},  // the height layer sits approximately here
         {0.0, 0.45},  // top solid block of the old heightmap terrain
         {4.0, 0.95},  // dense crust: only the strongest noise carves a hole
-        {9.0, 0.80},
-        {16.0, 0.52},
-        {26.0, 0.25},
-        {40.0, 0.02},  // caves become common
-        {60.0, -0.22},
-        {90.0, -0.45},
-        {140.0, -0.60},
-        {220.0, -0.66},  // very deep: mostly open cavern with pillars
-        {1.0e9, -0.68},
+        {9.0, 0.95},
+        {16.0, 0.80},
+        {26.0, 0.9},
+        {40.0, 0.9},  // caves become common
+        {60.0, -0.80},
+        {90.0, -0.55},
+        {140.0, -0.20},
+        {220.0, -0.13},  // very deep: mostly open cavern with pillars
+        {230, 0.45},
     }};
 
     /// @brief Maps the signed distance to the surface to a terrain density.
@@ -124,7 +124,7 @@ namespace {
 }  // namespace
 
 struct WorldGenImpl : WorldGen {
-    tImplClass(WorldGen);
+    tImplClass(WorldGenImpl, WorldGen);
 
     FastNoise::SmartNode<FastNoise::Perlin> perlin;
     FastNoise::SmartNode<FastNoise::FractalFBm> cave_noise;
@@ -210,7 +210,7 @@ struct WorldGenImpl : WorldGen {
         cave_seed = seed ^ static_cast<int>(0x9e3779b9u);
         console.log << "Seed: " << full_seed;
 
-        blockregistry = &parent->application->get_subapp<RegistryList>().getmod<BlockRegistry>();
+        blockregistry = &parent->application->get<RegistryList>().get<BlockRegistry>();
 
         air = {blockregistry->get_index("minecraft:air"), 0};
         dirt = {blockregistry->get_index("minecraft:dirt"), 0};
@@ -376,4 +376,4 @@ struct WorldGenImpl : WorldGen {
     }
 };
 
-REGISTER_MOD(WorldGenImpl, WorldServer);
+REGISTER_CLASS(WorldGenImpl, impl<WorldGen>, parent<WorldServer>);

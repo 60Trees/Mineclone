@@ -137,13 +137,11 @@ RegistryUint Registry::get_index(std::string_view key) const {
 
 /// The registries are the mods of this subapp.
 struct RegistryListImpl : RegistryList {
-    tImplClass(RegistryList);
+    tImplClass(RegistryListImpl, RegistryList);
 
     void init() override {
-        load_all_mods();
-
-        for (auto* mod : init_mod_order) {
-            auto* registry = dynamic_cast<Registry*>(mod);
+        for (auto& [_, child] : classes) {
+            auto* registry = dynamic_cast<Registry*>(child.get());
             if (!registry) continue;
 
             registry->name = registry->get_regid();
@@ -152,18 +150,18 @@ struct RegistryListImpl : RegistryList {
                 reserved == reservations.end() ? boost::bimap<std::string, RegistryUint>{} : reserved->second;
         }
 
-        for (auto* mod : init_mod_order) mod->init();
+        BaseClass::init();
     }
 
-    void quit() override { SubApp::quit(); }
+    void quit() override { BaseClass::quit(); }
 
     Registry& operator[](const std::string& registry_name) override {
-        for (auto& mod : mods) {
-            auto* registry = dynamic_cast<Registry*>(mod.get());
+        for (auto& [_, child] : classes) {
+            auto* registry = dynamic_cast<Registry*>(child.get());
             if (!registry) continue;
             if (registry->name == registry_name || registry->get_regid() == registry_name) return *registry;
         }
 
-        throw triolib::DoesNotExist("Registry does not exist: " + registry_name);
+        throw std::out_of_range("Registry does not exist: " + registry_name);
     }
-} REGISTER_SUBAPP(RegistryListImpl);
+} REGISTER_CLASS(RegistryListImpl, impl<RegistryList>);

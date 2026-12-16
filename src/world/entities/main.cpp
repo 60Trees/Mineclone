@@ -79,8 +79,8 @@ using namespace std;
 using namespace triolib;
 using namespace glm;
 
-void Entity::tick_physics(triolib::Application& app) {}
-void Entity::tick_controls(triolib::Application& app) { controls.tick_func(*this, app); }
+void Entity::tick_physics(triolib::BaseClass& app) {}
+void Entity::tick_controls(triolib::BaseClass& app) { controls.tick_func(*this, app); }
 
 namespace {
     inline std::string extract_id(const nlohmann::json& data) {
@@ -93,7 +93,7 @@ namespace {
     }
 }  // namespace
 
-Entity::Entity(const nlohmann::json& data, Application& app) : id(extract_id(data)) {
+Entity::Entity(const nlohmann::json& data, BaseClass& app) : id(extract_id(data)) {
     try {
         if (data.contains("flags")) {
             // this->flags: std::map<std::string, std::any>
@@ -129,8 +129,8 @@ Entity::Entity(const Entity& other)
       persistent(other.persistent),
       index(other.index) {}
 
-EntityRegEntry* get_entityregentry(Application& app, string_view id) {
-    auto& entityreg = app.get_subapp<RegistryList>().getmod<EntityRegistry>();
+EntityRegEntry* get_entityregentry(BaseClass& app, string_view id) {
+    auto& entityreg = app.get<RegistryList>().get<EntityRegistry>();
     if (!entityreg.has_entry(id)) throw EntityNotFound("Entity ID " + string(id) + " not found in EntityRegistry.");
 
     auto* rawentityregentry = &entityreg.get_entry(id);
@@ -145,8 +145,8 @@ EntityRegEntry* get_entityregentry(Application& app, string_view id) {
 
     return entityregentry;
 }
-nlohmann::json Entity::dump(Application& app) const {
-    auto& world = app.get_subapp<WorldServer>();
+nlohmann::json Entity::dump(BaseClass& app) const {
+    auto& world = app.get<WorldServer>();
 
     nlohmann::json jflags;
     for (const auto& [key, value] : this->flags) jflags[key] = any_to_json(value);
@@ -156,7 +156,7 @@ nlohmann::json Entity::dump(Application& app) const {
 }
 
 struct EntityListImpl : EntityList {
-    tImplClass(EntityList);
+    tImplClass(EntityListImpl, EntityList);
 
     virtual void load_entity(EntityIDX index) override {
         if (loaded_entities.contains(index)) return;
@@ -257,7 +257,7 @@ struct EntityListImpl : EntityList {
                 world.render_camera.yaw = cam_entity->yaw;
                 world.render_camera.pitch = cam_entity->pitch;
 
-                if (!parent->application->getmod<Controls>().get<ToggleCtl>("detach_camera")(0)) {
+                if (!parent->application->get<Controls>().getctl<ToggleCtl>("detach_camera")(0)) {
                     world.camera = world.render_camera;
                 }
             }
@@ -288,7 +288,7 @@ struct EntityListImpl : EntityList {
     }
 
     void spawn_entity(string_view id, EntityIDX index) override {
-        auto& entityreg = parent->application->get_subapp<RegistryList>().getmod<EntityRegistry>();
+        auto& entityreg = parent->application->get<RegistryList>().get<EntityRegistry>();
         if (!entityreg.has_entry(id))
             throw EntityNotFound(
                 "Entity ID " + string(id) + " not found in EntityRegistry. (index allocated: " + index + ")");
@@ -317,8 +317,9 @@ struct EntityListImpl : EntityList {
         entity->spawn(*parent->application);
         loaded_entities[index] = std::move(entity);
     }
-} REGISTER_MOD(EntityListImpl, WorldServer);
+} REGISTER_CLASS(EntityListImpl, impl<EntityList>, parent<WorldServer>);
 
 struct EntityRegistryImpl : EntityRegistry {
+    tImplClass(EntityRegistryImpl, EntityRegistry);
     registryClass("minecraft:entity");
 } REGISTRY(EntityRegistryImpl);

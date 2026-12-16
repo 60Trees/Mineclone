@@ -8,7 +8,7 @@
 #include <utility>
 
 namespace {
-    size_t lod_count = 2;
+    size_t lod_count = 4;
 
     /// @brief Test/debug override: `MINECLONE_LOAD_RADIUS=horizontal[,vertical]`
     /// applies the same chunk radius to every LOD. This is useful for running on
@@ -56,6 +56,8 @@ void WorldLoader_default_options(nlohmann::json& o) {
     // only covered 96 blocks at LOD 0, so moving up one chunk pushed the ground out of
     // range and coarse LODs flooded in. Cover the full column at every LOD instead.
     o["radius"] = nlohmann::json::array({
+        {4, 4},
+        {4, 4},
         {4, 4},
         {4, 4},
         //{8, 4},

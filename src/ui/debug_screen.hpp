@@ -9,12 +9,12 @@
 ///
 /// e.g
 /// ```cpp
-/// auto& dbg_screen = application->get_subapp<DebugScreen>();
+/// auto& dbg_screen = application->get<DebugScreen>();
 /// dbg_screen.show("FPS", "FPS: " + std::to_string(fps));
 /// dbg_screen.show_at(DebugScreen::Corner::BottomRight, "Memory", "Memory: " + std::to_string(memory_usage));
 /// ```
-struct DebugScreen : triolib::SubApp {
-    tClass;
+struct DebugScreen : triolib::BaseClass {
+    tImplClass(DebugScreen, triolib::BaseClass);
 
     using Entries = std::map<std::string, std::string>;
     enum class Corner { TopLeft, TopRight, BottomLeft, BottomRight };

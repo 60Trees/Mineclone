@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
 
     args = std::vector<std::string>(argv + 1, argv + argc);
 
-    std::string app_to_run = "Mineclone";
+    std::string app_to_run = "Game";
 
     if (!args.empty()) {
         if (args[0] == "--version") {

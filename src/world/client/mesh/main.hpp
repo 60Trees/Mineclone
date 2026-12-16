@@ -44,7 +44,7 @@ struct ChunkMesh {
 
 /// @brief A module that holds the chunks to mesh.
 struct WorldMeshHandler : WorldClient::ThreadedModule {
-    tClass;
+    tImplClass(WorldMeshHandler, WorldClient::ThreadedModule);
     /// @brief Lock = update chunk mesh or mesh chunk
     std::mutex chunks_to_mesh_mutex;
     std::list<ChunkIndex> chunks_to_mesh;
@@ -58,7 +58,7 @@ struct WorldMeshHandler : WorldClient::ThreadedModule {
 
 /// @brief A module that holds the meshing function
 struct WorldMesher : WorldClient::Module {
-    tClass;
+    tImplClass(WorldMesher, WorldClient::Module);
     /**
      * @brief Meshes a chunk.
      * @param own The chunk to mesh.

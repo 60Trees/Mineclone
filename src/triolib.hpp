@@ -8,7 +8,15 @@
 #include <shared_mutex>
 #include <logger.hpp>
 #include <cxxabi.h>
+#include <chrono>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
 #include <string_view>
+#include <type_traits>
+#include <typeinfo>
+#include <utility>
+#include <vector>
 
 extern struct Console {
     bool enabled;
@@ -18,6 +26,20 @@ extern struct Console {
     static logger::Logger title(std::string_view title);
     static logger::Logger generate_from_ostream(std::ostream& ostream);
 } console;
+
+extern bool before_main;
+extern std::vector<std::string> args;
+extern std::vector<std::function<void()>> run_on_main;
+std::string_view load_asset(const std::string& path);
+
+enum BuildType : unsigned char {
+    Debug = BUILD_TYPE_DEBUG,
+    RelWithDebInfo = BUILD_TYPE_RELWITHDEBINFO,
+    MinSizeRel = BUILD_TYPE_MINSIZEREL,
+    Release = BUILD_TYPE_RELEASE,
+};
+constexpr static BuildType build_type = static_cast<BuildType>(BUILD_TYPE);
+#define debug_only if constexpr (::build_type == ::Debug)
 
 #define __tClass                                                 \
     /**                                                          \
@@ -40,11 +62,13 @@ extern struct Console {
 #define tImplClass(className, parentName)                                                  \
     __tClass;                                                                              \
     inline className(BaseClass* parent, Console& console, bool default_constructor = true) \
-        : parentName(parent, console, default_constructor) {}
+        : parentName(parent, console, false) {                                             \
+        if (default_constructor) className::constructor();                                 \
+    }
 #define tImplClassConstructor(className, parentName, hasDefaultConstructor)                                 \
     __tClass;                                                                                               \
     inline className(BaseClass* parent, Console& console, bool default_constructor = hasDefaultConstructor) \
-        : parentName(parent, console) {                                                                     \
+        : parentName(parent, console, false) {                                                              \
         if (default_constructor) className::constructor();                                                  \
     }                                                                                                       \
     void constructor() /* Continue after macro, e.g `tImplClassConstructor(...) { ... }` */
@@ -77,7 +101,7 @@ namespace triolib {
 
     using BaseClassPtr = std::shared_ptr<BaseClass>;
 
-    std::map<std::string, BaseClassPtr> construct_children_for(std::string_view parent_name);
+    std::map<std::string, BaseClassPtr> construct_children_for(BaseClass& parent);
     BaseClassPtr construct_class(std::string_view class_name);
     Console& get_console(std::string_view class_name);
 
@@ -89,6 +113,8 @@ namespace triolib {
     /// initialized, looped and quit.
     /// @note Must be called before the main class is constructed
     struct BaseClassRegistrar {
+        /// @brief The concrete name of the class that was registered.
+        std::string name;
         /// @brief The name of the class it implements.
         /// Usually, an abstract class (e.g DebugScreen) will have multiple implementations (e.g
         /// DebugScreenImpl1, DebugScreenImpl2) that all have the same impl_name, DebugScreen. This is so
@@ -97,16 +123,22 @@ namespace triolib {
         /// @note Can be blank to mean that it is a standalone class that is not an implementation of any
         /// other class.
         std::string impl_name;
+        /// @brief The human readable name of the class it rides on (empty if it has no parent).
+        std::string parent_name;
+        /// @brief Returns true if the given object is the kind of parent this class rides on.
+        /// @note Empty means this class does not ride on any parent and must be loaded manually.
+        std::function<bool(const BaseClass&)> parent_matches;
         BaseClassConstructor constructor;
         double constructor_priority = 0.0;
         std::vector<BaseClassRegistrar*> children;
     };
 
-    extern std::map<std::string, BaseClassRegistrar> class_registry;
 
-    void register_class(std::string_view name, BaseClassConstructor constructor, std::string_view parent_name = "");
+    void register_class(std::string_view name, BaseClassConstructor constructor, std::string_view parent_name = "",
+        std::function<bool(const BaseClass&)> parent_matches = {});
     void register_class_impl(std::string_view name, BaseClassConstructor constructor, std::string_view impl_name,
-        std::string_view parent_name = "", double priority = 1.0);
+        std::string_view parent_name = "", double priority = 1.0,
+        std::function<bool(const BaseClass&)> parent_matches = {});
 
     // <AI>
     namespace opts {
@@ -130,11 +162,15 @@ namespace triolib {
             std::string parent;
             std::string impl;
             double priority = 1.0;
+            std::function<bool(const BaseClass&)> parent_matches;
         };
 
         template <typename T>
         void apply_option(RegisterOptions& o, opts::Parent<T>) {
             o.parent = T::sname();
+            o.parent_matches = [](const BaseClass& candidate) {
+                return dynamic_cast<const T*>(&candidate) != nullptr;
+            };
         }
         template <typename T>
         void apply_option(RegisterOptions& o, opts::Impl<T>) {
@@ -174,9 +210,9 @@ namespace triolib {
         BaseClassConstructor ctor = [](BaseClass* p, Console& c) -> BaseClassPtr { return std::make_shared<T>(p, c); };
 
         if (impls == 0)
-            register_class(T::sname(), ctor, o.parent);  // riding a parent only
+            register_class(T::sname(), ctor, o.parent, o.parent_matches);  // riding a parent only
         else
-            register_class_impl(T::sname(), ctor, o.impl, o.parent, o.priority);
+            register_class_impl(T::sname(), ctor, o.impl, o.parent, o.priority, o.parent_matches);
     }
 
 #define REGISTER_CLASS(classname, ...)                          \
@@ -218,17 +254,19 @@ namespace triolib {
     class BaseClass {
         // TODO: Spam shared_mutexes everywhere. Too lazy to do it myself.
         public:
-        virtual ~BaseClass() = default;
+        virtual ~BaseClass();
         virtual std::string vname() const noexcept = 0;
 
         inline BaseClass(BaseClass* parent, Console& console, bool default_constructor = true)
-            : parent(parent), console(console) {
+            : parent(parent), console(console), application(parent ? parent->application : this) {
             if (default_constructor) BaseClass::constructor();
         }
 
         /// @brief The parent of this class.
         BaseClass* parent;
         Console& console;
+        /// @brief The root class of the tree (the app).
+        BaseClass* application = nullptr;
 
         /// @brief Runs on construction
         void constructor();
@@ -238,12 +276,34 @@ namespace triolib {
             return dynamic_cast<T&>(*this);
         }
         inline BaseClass& get(std::string_view name) {
-            if (classes.contains(name.data())) return *classes.at(name.data());
-            throw std::out_of_range("No class with name " + std::string(name) + " found in " + vname() + ". ): ");
+            const std::string key{name};
+            if (classes.contains(key)) return *classes.at(key);
+            throw std::out_of_range("No class with name " + key + " found in " + vname() + ". ): ");
         }
         template <typename T>
         inline T& get(std::string_view name = T::sname()) {
-            return dynamic_cast<T&>(get(name));
+            const std::string key{name};
+            if (auto it = classes.find(key); it != classes.end()) return dynamic_cast<T&>(*it->second);
+            for (auto& [_, child] : classes)
+                if (auto* result = dynamic_cast<T*>(child.get())) return *result;
+            throw std::out_of_range("No class of type " + key + " found in " + vname() + ". ): ");
+        }
+        /// @brief Finds a child class, returning nullptr if it does not exist or is the wrong type.
+        template <typename T>
+        inline T* find(std::string_view name = T::sname()) {
+            if (auto it = classes.find(std::string{name}); it != classes.end())
+                return dynamic_cast<T*>(it->second.get());
+            for (auto& [_, child] : classes)
+                if (auto* result = dynamic_cast<T*>(child.get())) return result;
+            return nullptr;
+        }
+        /// @brief Gets every child class that is of type T.
+        template <typename T>
+        inline std::vector<T*> get_all() {
+            std::vector<T*> result;
+            for (auto& [_, child] : classes)
+                if (auto* value = dynamic_cast<T*>(child.get())) result.push_back(value);
+            return result;
         }
 
         virtual double order_priority() const { return 0.0; }
@@ -273,9 +333,7 @@ namespace triolib {
 
         std::map<std::string, BaseClassPtr> classes;
 
-        protected:
-        /// @brief Loads a class by name into the `classes` map.
-        /// @note If the
+        /// @brief Loads a class by name into the `classes` map and initializes it.
         BaseClass& load(std::string_view name);
         template <typename T>
         inline T& load() {
@@ -287,9 +345,10 @@ namespace triolib {
             return dynamic_cast<T&>(*ptr);
         }
 
+        protected:
         /// @brief Removes a child class from the `classes` map and the internal ordering of the auto
         /// classes.
-        void remove_child(std::string_view name);
+        void remove_child(BaseClass* child);
 
         inline void run_constructor() {
             if (constructed) return;

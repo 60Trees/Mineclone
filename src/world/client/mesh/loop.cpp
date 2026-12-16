@@ -23,13 +23,13 @@ using namespace std;
 // Properly handles the thread pool for the meshing loop.
 // Does not actually contian any meshing code, just calls it
 struct WorldMeshHandlerImpl : WorldMeshHandler {
-    tImplClass(WorldMeshHandler);
+    tImplClass(WorldMeshHandlerImpl, WorldMeshHandler);
     WorldMesher* mesher = nullptr;
     uint64_t mesh_revision = 0;
 
     void init() override {
         WorldClient::ThreadedModule::init();
-        mesher = &parent->getmod<WorldMesher>();
+        mesher = &parent->get<WorldMesher>();
     }
 
     uint priority() const override { return 8; }
@@ -131,4 +131,4 @@ struct WorldMeshHandlerImpl : WorldMeshHandler {
         client->stats.mesh_queue.store(0);
         return nullopt;
     }
-} REGISTER_MOD(WorldMeshHandlerImpl, WorldClient);
+} REGISTER_CLASS(WorldMeshHandlerImpl, impl<WorldMeshHandler>, parent<WorldClient>);

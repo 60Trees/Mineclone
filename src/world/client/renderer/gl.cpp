@@ -140,7 +140,7 @@ namespace {
 }  // namespace
 
 struct WorldGlRenderer : BaseRenderer {
-    tClass;
+    tImplClass(WorldGlRenderer, BaseRenderer);
     GLuint vao = 0;
     GLuint vbo = 0;
     GLuint program = 0;
@@ -221,7 +221,7 @@ struct WorldGlRenderer : BaseRenderer {
 
     void load_block_atlas() {
         if (block_atlas) return;
-        auto& resources = renderer->application->getmod<ResourceHandler>();
+        auto& resources = renderer->application->get<ResourceHandler>();
         if (!resources.has_loaded) return;
         const auto* atlas = resources.resources.get_atlas("assets/textures/block");
         if (!atlas) throw std::runtime_error("Missing block texture atlas");
@@ -254,9 +254,9 @@ struct WorldGlRenderer : BaseRenderer {
         // 3. Define which winding order counts as the front face (GL_CCW is the default)
         glFrontFace(GL_CCW);  // Options: GL_CCW, GL_CW
         auto start_loop = std::chrono::high_resolution_clock::now();
-        auto* world = renderer->application->get_subapp_ptr<WorldClient>();
+        auto* world = renderer->application->find<WorldClient>();
         if (!world) return;
-        auto* meshes = world->find_mod<WorldMeshHandler>();
+        auto* meshes = world->find<WorldMeshHandler>();
         if (!meshes) return;
         load_block_atlas();
         if (!block_atlas) return;
@@ -403,7 +403,7 @@ struct WorldGlRenderer : BaseRenderer {
         }
         glBindVertexArray(0);
 
-        auto& dbg = this->_parent_module->parent->application->get_subapp<::DebugScreen>();
+        auto& dbg = this->_parent_module->parent->application->get<::DebugScreen>();
         dbg.show_at(DebugScreen::Corner::TopLeft, "Draw call total", std::to_string(draw_call_ms));
         dbg.show_at(DebugScreen::Corner::TopLeft, "Draw call runs", std::to_string(draw_call_count));
 

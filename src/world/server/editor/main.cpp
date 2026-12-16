@@ -1,7 +1,7 @@
 #include "main.hpp"
 
 struct WorldEditorProviderImpl : WorldEditorProvider {
-    tImplClass(WorldEditorProvider);
+    tImplClass(WorldEditorProviderImpl, WorldEditorProvider);
     WorldEditor& get_world_editor() override {
         throw std::logic_error("WorldEditorProviderImpl::get_world_editor() not implemented");
     }
@@ -9,4 +9,4 @@ struct WorldEditorProviderImpl : WorldEditorProvider {
     void init() override {}
     void loop() override {}
     void quit() override {}
-} REGISTER_MOD(WorldEditorProviderImpl, WorldServer);
+} REGISTER_CLASS(WorldEditorProviderImpl, impl<WorldEditorProvider>, parent<WorldServer>);

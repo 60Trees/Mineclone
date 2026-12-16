@@ -12,6 +12,7 @@
 #include <glm/ext/vector_float3.hpp>
 #include <mutex>
 #include <string>
+#include <triolib.hpp>
 #include <utils/position.hpp>
 #include <world/shared.hpp>
 
@@ -52,8 +53,8 @@ struct WorldEditor {
 
 
 /// @brief The main world server interface.
-struct WorldServer : triolib::SubApp {
-    tClass;
+struct WorldServer : triolib::BaseClass {
+    tImplClass(WorldServer, triolib::BaseClass);
 
     /// @brief Gets a chunk from the server. Can be called from any thread
     /// @note Hangs the calling thread until the chunk is available.

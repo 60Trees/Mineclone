@@ -28,6 +28,7 @@
 CMRC_DECLARE(assets);
 
 using namespace std;
+using namespace triolib;
 
 /// @brief Formats an identifier.
 /// @param id The identifier to format. For example: "minecraft:stone"
@@ -46,7 +47,7 @@ std::string ResourceHandler::format_identifier(std::string_view id, std::string_
 }
 
 struct ResourceHandlerImpl : ResourceHandler {
-    tImplClass(ResourceHandler);
+    tImplClass(ResourceHandlerImpl, ResourceHandler);
 
     virtual void start_loading() override {
         console.debug << "Starting to load resources...";
@@ -93,7 +94,7 @@ struct ResourceHandlerImpl : ResourceHandler {
                       << chrono::duration_cast<chrono::milliseconds>(end - start).count() << "ms";
         has_loaded = true;
     }
-} REGISTER_MOD(ResourceHandlerImpl);
+} REGISTER_CLASS(ResourceHandlerImpl, impl<ResourceHandler>, parent<triolib::BaseApp>);
 
 span<const byte> ResourceHandlerImpl::Resource::bytes() const {
     if (auto* data = get_if<vector<byte>>(&this->data)) return *data;

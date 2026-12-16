@@ -165,7 +165,7 @@ void Resources::load_all_atlases() {
 
         for (const auto& rect : packed_rects) {
             if (!rect.was_packed) {
-                console.err << "Texture cannot fit in atlas " << name << ": "
+                ::console.err << "Texture cannot fit in atlas " << name << ": "
                             << paths[rect.id] << "; using error texture.";
                 atlas.locations.emplace(paths[rect.id],
                     Rect{{static_cast<unsigned int>(error_rect.x),

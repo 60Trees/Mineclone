@@ -13,26 +13,24 @@ using namespace std;
 using namespace triolib;
 
 struct MainGlRendererImpl : MainRenderer {
-    tImplClass(MainRenderer);
+    tImplClass(MainGlRendererImpl, MainRenderer);
 
     SDL_GLContext glcontext = nullptr;
-
-    MainGlRendererImpl() {
-        backend = "OpenGL";
-        shader_backend = "GLSL";
-    }
 
     glm::vec<2, int> size;
 
     unordered_set<string_view> gl_extensions{};
 
     void init() override {
+        backend = "OpenGL";
+        shader_backend = "GLSL";
+
         if (!std::getenv("SDL_VIDEO_DRIVER") && std::getenv("WAYLAND_DISPLAY"))
             SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland");
         tassertmsg(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
         set_opengl_version();
 
-        const auto title = application ? application->name : string{"Window"};
+        const string title = "Mineclone";
         window = SDL_CreateWindow(title.c_str(), 1280, 720, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
         tassertmsg(window, SDL_GetError());
 
@@ -74,9 +72,9 @@ struct MainGlRendererImpl : MainRenderer {
 
         // Initialize all the renderers
 
-        load_all_mods();
-        for (auto* mod : init_mod_order) {
-            mod->init();
+        BaseClass::init();
+        for (auto& [_, child] : classes) {
+            auto* mod = child.get();
             auto* renderermod = dynamic_cast<BaseRendererModule*>(mod);
             if (!renderermod) continue;
             if (!renderermod->is_compatible()) {
@@ -97,10 +95,11 @@ struct MainGlRendererImpl : MainRenderer {
         SDL_GetWindowSizeInPixels(window, &size.x, &size.y);
         glViewport(0, 0, size.x, size.y);
 
-        for (auto* mod : loop_mod_order) mod->loop();
+        BaseClass::loop();
 
         // 1. Add new active renderers
-        for (auto* mod : loop_mod_order) {
+        for (auto& [_, child] : classes) {
+            auto* mod = child.get();
             auto* renderermod = dynamic_cast<BaseRendererModule*>(mod);
             if (!renderermod) continue;
             size_t hash = typeid(*renderermod).hash_code();
@@ -134,9 +133,9 @@ struct MainGlRendererImpl : MainRenderer {
         render_order.reserve(renderers.size());
         for (auto& [__, renderer] : renderers) render_order.push_back(renderer.get());
         stable_sort(render_order.begin(), render_order.end(), [](BaseRenderer* left, BaseRenderer* right) {
-            if (left->order_loop_does_go_before(right) || right->order_loop_does_go_after(left)) return true;
-            if (left->order_loop_does_go_after(right) || right->order_loop_does_go_before(left)) return false;
-            return left->loop_order_priority() > right->loop_order_priority();
+            if (left->order_loop_goes_before(right) || right->order_loop_goes_after(left)) return true;
+            if (left->order_loop_goes_after(right) || right->order_loop_goes_before(left)) return false;
+            return left->order_loop_priority() > right->order_loop_priority();
         });
         for (auto* renderer : render_order) renderer->loop();
 
@@ -147,7 +146,7 @@ struct MainGlRendererImpl : MainRenderer {
     void quit() override {
         for (auto& [_, renderer] : renderers) renderer->quit();
         renderers.clear();
-        SubApp::quit();
+        BaseClass::quit();
 
         if (glcontext) {
             SDL_GL_DestroyContext(glcontext);
@@ -165,4 +164,4 @@ struct MainGlRendererImpl : MainRenderer {
 
     const glm::vec<2, int>& window_size() const override { return size; }
 
-} REGISTER_SUBAPP(MainGlRendererImpl);
+} REGISTER_CLASS(MainGlRendererImpl, impl<MainRenderer>);

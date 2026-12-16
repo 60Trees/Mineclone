@@ -405,7 +405,7 @@ namespace {
 // The actual chunk mesher. Should not deal with any thread shenadigans,
 // it is already passed in via the parameters
 struct WorldMesherImpl : WorldMesher {
-    tImplClass(WorldMesher);
+    tImplClass(WorldMesherImpl, WorldMesher);
 
     std::mutex speed_mutex;
     chrono::steady_clock::time_point speed_window_start = chrono::steady_clock::now();
@@ -421,7 +421,7 @@ struct WorldMesherImpl : WorldMesher {
         models.clear();
         if (!blockregistry) return;
 
-        auto* resources = &parent->application->getmod<ResourceHandler>();
+        auto* resources = &parent->application->get<ResourceHandler>();
         if (!resources->has_loaded) {
             console.err << "Cannot build block models before resources have loaded";
             return;
@@ -536,7 +536,7 @@ struct WorldMesherImpl : WorldMesher {
 
     void init() override {
         WorldMesher::init();
-        blockregistry = &parent->application->get_subapp<RegistryList>().getmod<BlockRegistry>();
+        blockregistry = &parent->application->get<RegistryList>().get<BlockRegistry>();
         build_models();
     }
 
@@ -662,4 +662,4 @@ struct WorldMesherImpl : WorldMesher {
 
         return {std::move(mesh), {}};
     }
-} REGISTER_MOD(WorldMesherImpl, WorldClient);
+} REGISTER_CLASS(WorldMesherImpl, impl<WorldMesher>, parent<WorldClient>);

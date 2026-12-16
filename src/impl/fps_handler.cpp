@@ -19,10 +19,10 @@ inline double normalize(const double input) {
 }
 
 struct FpsHandlerImpl : FpsHandler {
-    tImplClass(FpsHandler);
+    tImplClass(FpsHandlerImpl, FpsHandler);
     std::vector<SpeedMultiplier*> slomos;
 
-    void init() override { slomos = parent->get_mods<SpeedMultiplier>(); }
+    void init() override { slomos = parent->get_all<SpeedMultiplier>(); }
 
     void loop() override {
         const auto newticks = SDL_GetTicks();
@@ -33,4 +33,4 @@ struct FpsHandlerImpl : FpsHandler {
     }
 
     void quit() override {}
-} REGISTER_MOD(FpsHandlerImpl);
+} REGISTER_CLASS(FpsHandlerImpl, impl<FpsHandler>, parent<triolib::BaseApp>);

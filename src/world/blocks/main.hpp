@@ -21,7 +21,7 @@
  * @note Please extend virtually, e.g `struct MyBlock : virtual Block { ... }` to avoid diamond inheritance issues.
  */
 struct BlockRegistry : Registry {
-    tClass;
+    tImplClass(BlockRegistry, Registry);
 
     std::string get_regid() const override { return "minecraft:block"; }
 };
@@ -77,5 +77,5 @@ struct Block : RegEntry {
 };
 
 #define blockDef(classname) \
-    tClass;                 \
+    __tClass;               \
     classname(std::string entry_name, RegistryUint entry_id) : Block(std::move(entry_name), entry_id) {}

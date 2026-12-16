@@ -24,10 +24,10 @@ std::vector<LodDescriptor> get_default_lod_descriptors();
 using namespace std;
 
 struct TestServerImpl : WorldServer {
-    tImplClass(WorldServer);
+    tImplClass(TestServerImpl, WorldServer);
     shared_ptr<Chunk> request_chunk(ChunkIndex index) override {
         if (index.lod >= lod_descriptors.size()) return nullptr;
-        auto chunk = make_shared<Chunk>(getmod<WorldGen>().generate_chunk(index));
+        auto chunk = make_shared<Chunk>(get<WorldGen>().generate_chunk(index));
         chunk->tiles.try_compress();
         return chunk;
     }
@@ -38,10 +38,10 @@ struct TestServerImpl : WorldServer {
         // LOD 1 chunks, etc.
         lod_descriptors = get_default_lod_descriptors();
         tassertmsg(is_valid(lod_descriptors), "Invalid LOD descriptor list");
-        triolib::SubApp::init();
+        triolib::BaseClass::init();
     }
 
-    WorldEditor& get_world_editor() override { return getmod<WorldEditorProvider>().get_world_editor(); }
-} REGISTER_SUBAPP(TestServerImpl);
+    WorldEditor& get_world_editor() override { return get<WorldEditorProvider>().get_world_editor(); }
+} REGISTER_CLASS(TestServerImpl, impl<WorldServer>);
 
 void BlockState::create_blockdata(WorldEditor& e, BlockCoord p) { blockdata = &e.data_at(p); }

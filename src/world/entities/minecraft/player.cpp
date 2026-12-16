@@ -21,7 +21,7 @@ struct Player : Entity {
     double sensitivity = 0.5;
     double increased_speed = 10;
 
-    nlohmann::json dump(Application& app) const override {
+    nlohmann::json dump(BaseClass& app) const override {
         nlohmann::json j = Entity::dump(app);
         j["err_margin"] = "player";
         j["speed"] = speed;
@@ -29,10 +29,10 @@ struct Player : Entity {
         return j;
     }
 
-    static void update_controls(Entity& e, Application& app) {
-        InputHandler& input_handler = app.getmod<InputHandler>();
-        Controls& controls = app.getmod<Controls>();
-        double dt = app.getmod<FpsHandler>().dt;
+    static void update_controls(Entity& e, BaseClass& app) {
+        InputHandler& input_handler = app.get<InputHandler>();
+        Controls& controls = app.get<Controls>();
+        double dt = app.get<FpsHandler>().dt;
 
         for (auto& [name, control] : controls.controls) {
             if (PushCtl* push = dynamic_cast<PushCtl*>(&controls[name]))
@@ -42,9 +42,9 @@ struct Player : Entity {
         }
     }
 
-    void tick_controls(Application& app) override {
+    void tick_controls(BaseClass& app) override {
         Entity::tick_controls(app);
-        const auto dt = app.getmod<FpsHandler>().dt;
+        const auto dt = app.get<FpsHandler>().dt;
 
         if (controls.input["sprint"])
             increased_speed += increased_speed * 2.0 * dt;
@@ -91,19 +91,19 @@ struct Player : Entity {
 
     Player(const Player& other) : Entity(other) {}
     Player(std::string id) : Entity(id, EntityControls({}, update_controls)) { pitch = -30.0; }
-    Player(const nlohmann::json& data, Application& app) : Entity(data, app) { controls.tick_func = update_controls; }
+    Player(const nlohmann::json& data, BaseClass& app) : Entity(data, app) { controls.tick_func = update_controls; }
 
-    void spawn(triolib::Application& app) override {
-        auto& w = app.get_subapp<WorldServer>();
+    void spawn(triolib::BaseClass& app) override {
+        auto& w = app.get<WorldServer>();
         w.bubble.owner = index;
         pos.x = 1.0;
         pos.z = 1.0;
-        pos.y = w.getmod<WorldGen>().get_height_at(1, 1).convert_to<double>() + 2.0;
+        pos.y = w.get<WorldGen>().get_height_at(1, 1).convert_to<double>() + 2.0;
     }
 
-    void tick(triolib::Application& app) override {
+    void tick(triolib::BaseClass& app) override {
         return;
-        auto& client = app.get_subapp<WorldClient>();
+        auto& client = app.get<WorldClient>();
         shared_lock __(client.chunks_mutex);
         const int chunkwidth = client.host->lod_descriptors[0].width;
         int bx = static_cast<int>(floor(pos.x));
@@ -124,21 +124,22 @@ struct Player : Entity {
             auto own_chunk = client.chunks.at(ChunkIndex{own_chunk_pos, 0});
             unique_lock __(own_chunk->mutex);
             own_chunk->write(floor_mod(bx, chunkwidth), floor_mod(by, chunkwidth), floor_mod(bz, chunkwidth),
-                {app.get_subapp<RegistryList>().get_registry("minecraft:block").get_index("minecraft:dirt"), 0});
+                {app.get<RegistryList>().get_registry("minecraft:block").get_index("minecraft:dirt"), 0});
         }
 
-        auto& mesh_handler = client.getmod<WorldMeshHandler>();
+        auto& mesh_handler = client.get<WorldMeshHandler>();
         unique_lock __(mesh_handler.chunks_to_mesh_mutex);
         mesh_handler.chunks_to_mesh.emplace_front(own_chunk_pos, 0);
     }
 
-    double camera_priority(Application&) const override { return 1.0; }
+    double camera_priority(BaseClass&) const override { return 1.0; }
 } REGISTER_ENTITY(Player, "minecraft:player");
 
-struct PlayerSpawner : triolib::Module {
+struct PlayerSpawner : triolib::BaseClass {
+    tImplClass(PlayerSpawner, triolib::BaseClass);
     // runs after everything
-    bool order_init_does_go_after(const triolib::Module* other) const override { return true; }
-    void init() override { parent->getmod<EntityList>().spawn_entity("minecraft:player", "p.MainPlayer"); }
+    bool order_init_goes_after(const triolib::BaseClass* other) const override { return true; }
+    void init() override { parent->get<EntityList>().spawn_entity("minecraft:player", "p.MainPlayer"); }
     void loop() override {}
     void quit() override {}
-} REGISTER_MOD(PlayerSpawner, WorldServer);
+} REGISTER_CLASS(PlayerSpawner, parent<WorldServer>);

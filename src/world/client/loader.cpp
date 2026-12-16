@@ -107,7 +107,7 @@ namespace {
 void WorldLoader_default_options(nlohmann::json& o);
 
 struct WorldLoader : WorldClient::ThreadedModule {
-    tClass;
+    tImplClass(WorldLoader, WorldClient::ThreadedModule);
 
     /// @brief The loader is cheap but must react to camera movement quickly, otherwise
     /// it keeps feeding the workers chunks around where the player used to be.
@@ -141,7 +141,7 @@ struct WorldLoader : WorldClient::ThreadedModule {
     atomic<bool> gen_stopping{false};
 
     WorldMeshHandler* get_mesh_handler() {
-        if (!mesh_handler) mesh_handler = &parent->getmod<WorldMeshHandler>();
+        if (!mesh_handler) mesh_handler = &parent->get<WorldMeshHandler>();
         return mesh_handler;
     }
 
@@ -351,7 +351,7 @@ struct WorldLoader : WorldClient::ThreadedModule {
         try {
             chunk = host->request_chunk(request.key);
         } catch (const std::exception& e) {
-            console.err << "Chunk generation threw a " << get_dynamic_name(e) << "\n" << e.what();
+            console.err << "Chunk generation threw a " << triolib::get_dynamic_name(e) << "\n" << e.what();
         }
         client->stats.generation_time.add(
             chrono::duration<double>(chrono::steady_clock::now() - gen_start).count());
@@ -692,7 +692,7 @@ struct WorldLoader : WorldClient::ThreadedModule {
         // Keep a backlog large enough that the generation workers do not run dry while
         // the loader thread is asleep between ticks. Each pending chunk is at most one
         // chunk of tiles, so this stays in the low tens of MiB.
-        auto& pool = parent->application->get_subapp<ThreadPool>();
+        auto& pool = parent->application->get<ThreadPool>();
         max_outstanding = std::max<size_t>(64, static_cast<size_t>(pool.thread_count) * 8);
 
         // A second work item on the same thread pool. Multiple pool threads may run it
@@ -743,4 +743,4 @@ struct WorldLoader : WorldClient::ThreadedModule {
         gen_stopping.store(true, memory_order_relaxed);
         gen_work_adder.reset();
     }
-} REGISTER_MOD(WorldLoader, WorldClient);
+} REGISTER_CLASS(WorldLoader, parent<WorldClient>);

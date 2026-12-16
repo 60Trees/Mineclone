@@ -91,7 +91,7 @@ struct Game : triolib::BaseApp {
         // Stop the worker threads before tearing down the world modules. Their work items
         // remove themselves from the pool on destruction, and doing that while the pool
         // is still busy can make shutdown wait for a long time.
-        if (auto* pool = get<ThreadPool>()) pool->shutdown();
+        if (auto* pool = find<ThreadPool>()) pool->shutdown();
         triolib::BaseApp::quit();
     }
 

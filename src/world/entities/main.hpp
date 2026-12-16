@@ -21,7 +21,7 @@ struct EntityList;
  */
 struct EntityControls {
     std::map<std::string, InputState> input;
-    std::function<void(Entity&, triolib::Application&)> tick_func = [](Entity&, triolib::Application&) {};
+    std::function<void(Entity&, triolib::BaseClass&)> tick_func = [](Entity&, triolib::BaseClass&) {};
 
     inline const InputState& operator[](const std::string& name) { return input[name]; }
 
@@ -36,26 +36,26 @@ struct Entity {
     Entity(std::string id, EntityControls&& controls);
     Entity(std::string id);
     Entity(const Entity& other);
-    Entity(const nlohmann::json& data, triolib::Application&);
+    Entity(const nlohmann::json& data, triolib::BaseClass&);
 
-    virtual void spawn(triolib::Application& app) {}
-    virtual void tick_all(triolib::Application& app) {
+    virtual void spawn(triolib::BaseClass& app) {}
+    virtual void tick_all(triolib::BaseClass& app) {
         tick_controls(app);
         tick_physics(app);
         tick(app);
     }
-    virtual void tick_controls(triolib::Application& app);
-    virtual void tick_physics(triolib::Application& app);
-    virtual void tick(triolib::Application& app) {}
-    virtual void render(triolib::Application&) {}
+    virtual void tick_controls(triolib::BaseClass& app);
+    virtual void tick_physics(triolib::BaseClass& app);
+    virtual void tick(triolib::BaseClass& app) {}
+    virtual void render(triolib::BaseClass&) {}
 
     /// @brief The entity with the highest camera priority will be followed by the camera.
     /// @note -1 = never follows, 0 = default (can follow but doesn't want to), >0 = wants to be followed.
-    virtual double camera_priority(triolib::Application&) const { return 0; }
+    virtual double camera_priority(triolib::BaseClass&) const { return 0; }
     /// @brief Called when the camera is following this entity.
     /// @detail Called every frame that the camera is following this entity.
     /// Default camera stuff (like following and looking around) is handled by the engine.
-    virtual void camera_on_follow(triolib::Application&) {}
+    virtual void camera_on_follow(triolib::BaseClass&) {}
 
     const std::string id;
 
@@ -78,7 +78,7 @@ struct Entity {
      * - index: string, required (`this->index`)
      * - refs: map<string, string>, optional (Automatically set to entity_index_null upon death)
      */
-    virtual nlohmann::json dump(triolib::Application& app) const;
+    virtual nlohmann::json dump(triolib::BaseClass& app) const;
 
     EntityControls controls;
 
@@ -128,7 +128,7 @@ struct Entity {
 };
 
 struct EntityRegistry : Registry {
-    tClass;
+    tImplClass(EntityRegistry, Registry);
 
     std::string get_regid() const override { return "minecraft:entity"; }
 };
@@ -137,11 +137,12 @@ struct EntityRegEntry : RegEntry {
     using RegEntry::RegEntry;
 
     virtual std::unique_ptr<Entity> spawn(EntityIDX index) = 0;
-    virtual std::unique_ptr<Entity> spawn(const nlohmann::json& data, triolib::Application& app) = 0;
+    virtual std::unique_ptr<Entity> spawn(const nlohmann::json& data, triolib::BaseClass& app) = 0;
 };
 
 /// @brief The main entity list.
-struct EntityList : triolib::Module {
+struct EntityList : triolib::BaseClass {
+    tImplClass(EntityList, triolib::BaseClass);
     /**
      * @detail
      * Loaded entities only.
@@ -183,7 +184,7 @@ struct BadEntityRegistry : EntityList::Error {
 };
 
 #define entityClass(_id, classname)                                             \
-    tClass;                                                                     \
+    __tClass;                                                                   \
     inline static std::string static_id() { return _id; }                       \
     std::unique_ptr<Entity> clone(const Entity& other) override {               \
         const classname* other_player = dynamic_cast<const classname*>(&other); \
@@ -216,7 +217,7 @@ struct BadEntityRegistry : EntityList::Error {
             return retval;                                                                              \
         }                                                                                               \
                                                                                                         \
-        std::unique_ptr<Entity> spawn(const nlohmann::json& data, triolib::Application& app) override { \
+        std::unique_ptr<Entity> spawn(const nlohmann::json& data, triolib::BaseClass& app) override { \
             auto retval = make_unique<classname>(data, app);                                            \
             retval->index = data.value("index", Entity::nullindex);                                     \
             return retval;                                                                              \

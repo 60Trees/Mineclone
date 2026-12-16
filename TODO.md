@@ -19,8 +19,9 @@ My current situation is that I need to somehow balance
 - Server side generation
 
 If I have multiple different thread pools, they will end up fighting over resources. Bad. ):
-Plain old floating point priority system kinda sucks
-Main thread will schedule around the worker threads
+Plain old floating point priority system kinda sucks but it's the best I can think of
+Main thread will schedule around the worker threads using the `std::condition_variable::wait_until`.
+It will wait until the main thread tells it to wake up because there is new work / main thread is shutting down
 Or should there be a dedicated scheduler thread?
 
 ```cpp

@@ -73,7 +73,7 @@ namespace assets::models {
         }
 
         // Resolve a model's parents, merging the JSON before parsing it.
-        json resolve_model_json(triolib::Application* app, const std::string& path, std::set<std::string>& visiting) {
+        json resolve_model_json(triolib::BaseClass* app, const std::string& path, std::set<std::string>& visiting) {
             if (!visiting.insert(path).second) {
                 throw std::runtime_error("Cyclic block model parent chain at: " + path);
             }
@@ -300,7 +300,7 @@ namespace assets::models {
         }
     }  // namespace
 
-    block get_block_model_path(triolib::Application* app, std::string_view path) {
+    block get_block_model_path(triolib::BaseClass* app, std::string_view path) {
         if (app == nullptr) {
             throw std::invalid_argument("get_block_model_path received a null application");
         }
@@ -317,7 +317,7 @@ namespace assets::models {
         return parse_resolved_model(resolved);
     }
 
-    block get_block_model_id(triolib::Application* app, std::string_view resid) {
+    block get_block_model_id(triolib::BaseClass* app, std::string_view resid) {
         return get_block_model_path(app, model_path_from_id(resid));
     }
 

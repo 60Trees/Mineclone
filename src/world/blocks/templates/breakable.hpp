@@ -27,7 +27,7 @@ namespace minecraft::Blocks {
         virtual void on_break(
             BlockState& self, WorldEditor& editor, const BlockCoord& coord, Entity* entity = nullptr) {
             editor.set_tile_at(
-                coord, {editor.server.application->get_subapp<RegistryList>().getmod<BlockRegistry>().get_index(
+                coord, {editor.server.application->get<RegistryList>().get<BlockRegistry>().get_index(
                             "minecraft:air"),
                            0});
         }

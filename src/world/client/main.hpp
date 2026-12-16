@@ -22,8 +22,8 @@
  * @note Requires WorldServer to be loaded on the main app
  * by the time it is initialized
  */
-struct WorldClient : triolib::SubApp {
-    tClass;
+struct WorldClient : triolib::BaseClass {
+    tImplClass(WorldClient, triolib::BaseClass);
     /// @brief True if the chunk exists and is flagged as renderable. This does **not**
     /// apply the LOD parent/child selection rules; see the renderer for those.
     /// @note Pass \p locks = false when the caller already holds \ref chunks_mutex.
@@ -54,8 +54,8 @@ struct WorldClient : triolib::SubApp {
     /// @brief Benchmarks for the chunk pipeline. See \ref ChunkLoadStats.
     ChunkLoadStats stats;
 
-    struct Module : triolib::Module {
-        tClass;
+    struct Module : triolib::BaseClass {
+        tImplClass(Module, triolib::BaseClass);
         WorldClient* client = nullptr;
         WorldServer* host = nullptr;
         void init() override {
@@ -65,8 +65,8 @@ struct WorldClient : triolib::SubApp {
         void loop() override {}
         void quit() override {}
     };
-    struct ThreadedModule : triolib::Module {
-        tClass;
+    struct ThreadedModule : triolib::BaseClass {
+        tImplClass(ThreadedModule, triolib::BaseClass);
         WorldClient* client = nullptr;
         WorldServer* host = nullptr;
 
@@ -74,7 +74,7 @@ struct WorldClient : triolib::SubApp {
             client = dynamic_cast<WorldClient*>(parent);
             host = client->host;
             work_adder = std::make_unique<WorkAdder>(
-                parent->application->get_subapp<ThreadPool>().main_list, [&](WorkList&) { return tick_thread(); },
+                parent->application->get<ThreadPool>().main_list, [&](WorkList&) { return tick_thread(); },
                 vname(), priority());
         }
         void loop() override final {}

@@ -36,7 +36,7 @@ using IdentifierView = std::string_view;
 
 struct RegEntry {
     virtual ~RegEntry() = default;
-    virtual std::string vname() const { return get_dynamic_name(*this); }
+    virtual std::string vname() const { return triolib::get_dynamic_name(*this); }
 
     RegEntry() : id(RegistryNull) {}
     RegEntry(std::string name, RegistryUint id) : name(std::move(name)), id(id) {}
@@ -55,8 +55,8 @@ using RegistryEntry = RegEntry;
 
 using RegEntryFactory = std::shared_ptr<RegEntry> (*)(std::string&& name, RegistryUint id);
 
-struct Registry : triolib::Module {
-    tClass;
+struct Registry : triolib::BaseClass {
+    tImplClass(Registry, triolib::BaseClass);
 
     bool enabled = false;
 
@@ -116,8 +116,8 @@ struct Registry : triolib::Module {
         RegEntryFactory entry_factory, double priority = 0.0);
 };
 
-struct RegistryList : triolib::SubApp {
-    tClass;
+struct RegistryList : triolib::BaseClass {
+    tImplClass(RegistryList, triolib::BaseClass);
 
     /// @brief Reserved indices, keyed by registry identifier (e.g `minecraft:block`).
     std::map<std::string, boost::bimap<std::string, RegistryUint>> reservations{};
@@ -128,11 +128,10 @@ struct RegistryList : triolib::SubApp {
 };
 
 #define registryClass(_regid)                                \
-    tClass;                                                  \
     static std::string static_get_regid() { return _regid; } \
     std::string get_regid() const override { return _regid; }
 
-#define REGISTRY(classname) REGISTER_MOD(classname, RegistryList)
+#define REGISTRY(classname) REGISTER_CLASS(classname, parent<RegistryList>)
 
 /// @brief Registers a registry entry that is constructed with its name and index.
 #define RESENTRY(classname, __resid, __regid)                                                                    \

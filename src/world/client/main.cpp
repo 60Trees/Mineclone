@@ -15,19 +15,12 @@
 using namespace std;
 
 struct WorldClientImpl : WorldClient {
-    tImplClass(WorldClient);
+    tImplClass(WorldClientImpl, WorldClient);
 
     void init() override {
-        host = &application->get_subapp<WorldServer>();
+        host = &application->get<WorldServer>();
         lod_count = host->lod_descriptors.size();
-        load_all_mods();
-        for (auto* mod : init_mod_order) {
-            if (auto* worldmod = dynamic_cast<WorldClient::Module*>(mod)) {
-                worldmod->client = this;
-                worldmod->host = host;
-            }
-            mod->init();
-        }
+        BaseClass::init();
     }
 
     bool should_render_chunk(ChunkIndex index, bool locks = true) override {
@@ -50,4 +43,4 @@ struct WorldClientImpl : WorldClient {
             static_cast<int>(std::floor(host->camera.z / (width * scale))),
         };
     }
-} REGISTER_SUBAPP(WorldClientImpl);
+} REGISTER_CLASS(WorldClientImpl, impl<WorldClient>);

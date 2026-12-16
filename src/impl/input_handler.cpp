@@ -9,8 +9,8 @@
 
 static SDL_Window* _window = nullptr;
 
-struct RelativeSdlMouseMode : triolib::Module {
-    tClass;
+struct RelativeSdlMouseMode : triolib::BaseClass {
+    tImplClass(RelativeSdlMouseMode, triolib::BaseClass);
 
     bool enabled = false;
     bool reported_failure = false;
@@ -41,18 +41,18 @@ struct RelativeSdlMouseMode : triolib::Module {
     void init() override { try_enable(); }
     void loop() override { try_enable(); }
     void quit() override {}
-} REGISTER_MOD(RelativeSdlMouseMode, MainRenderer);
+} REGISTER_CLASS(RelativeSdlMouseMode, parent<MainRenderer>);
 
 struct InputHandlerImpl : InputHandler {
-    tImplClass(InputHandler);
+    tImplClass(InputHandlerImpl, InputHandler);
 
     std::vector<EventDigester*> digesters;
 
-    void init() override { digesters = parent->get_mods<EventDigester>(); }
+    void init() override { digesters = parent->get_all<EventDigester>(); }
     void loop() override {
         mouse_moved = {};
         mouse_scroll = 0;
-        auto dt = parent->getmod<FpsHandler>().dt;
+        auto dt = parent->get<FpsHandler>().dt;
 
         for (auto& state : key_states) state.duration += dt;
 
@@ -92,12 +92,12 @@ struct InputHandlerImpl : InputHandler {
         }
     }
 
-    bool order_init_does_go_before(const triolib::AppModule* app) const override {
+    bool order_init_goes_before(const triolib::BaseClass* app) const override {
         return dynamic_cast<const EventDigester*>(app);
     }
 
-    bool order_loop_does_go_before(const triolib::AppModule* app) const override {
+    bool order_loop_goes_before(const triolib::BaseClass* app) const override {
         return !dynamic_cast<const FpsHandler*>(app);
     }
     void quit() override {}
-} REGISTER_MOD(InputHandlerImpl);
+} REGISTER_CLASS(InputHandlerImpl, impl<InputHandler>, parent<triolib::BaseApp>);

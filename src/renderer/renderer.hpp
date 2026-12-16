@@ -58,21 +58,21 @@ struct BaseRendererModule : triolib::BaseClass {
     virtual std::unique_ptr<BaseRenderer> create_renderer() = 0;
 };
 
-#define REGISTER_RENDERER_MODULE(classname, active, compatible, on_construct)     \
-    ;                                                                             \
-    struct classname##Module : BaseRendererModule {                               \
-        tClass;                                                                   \
-        std::unique_ptr<BaseRenderer> create_renderer() override {                \
-            auto retval = std::make_unique<classname>();                          \
-            retval->_parent_module = this;                                        \
-            retval->renderer = this->renderer;                                    \
-            {                                                                     \
-                on_construct;                                                     \
-            }                                                                     \
-            return retval;                                                        \
-        }                                                                         \
-        bool is_active() override active bool is_compatible() override compatible \
-    } REGISTER_MOD(classname##Module, MainRenderer);
+#define REGISTER_RENDERER_MODULE(classname, active, compatible, on_construct)                        \
+    ;                                                                                                \
+    struct classname##Module : BaseRendererModule {                                                  \
+        tImplClass(classname##Module, BaseRendererModule);                                           \
+        std::unique_ptr<BaseRenderer> create_renderer() override {                                   \
+            auto retval = std::make_unique<classname>(parent, console);                              \
+            retval->_parent_module = this;                                                           \
+            retval->renderer = this->renderer;                                                       \
+            {                                                                                        \
+                on_construct;                                                                        \
+            }                                                                                        \
+            return retval;                                                                           \
+        }                                                                                            \
+        bool is_active() override active bool is_compatible() override compatible                    \
+    } REGISTER_CLASS(classname##Module, parent<MainRenderer>);
 
 /**
  * `init()` = run before loop

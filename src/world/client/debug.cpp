@@ -40,7 +40,7 @@ namespace {
 }  // namespace
 
 struct WorldClientDebugImpl : WorldClient::Module {
-    tClass;
+    tImplClass(WorldClientDebugImpl, WorldClient::Module);
 
     DebugScreen* debug_screen = nullptr;
 
@@ -49,7 +49,7 @@ struct WorldClientDebugImpl : WorldClient::Module {
     void loop() override {
         // The debug screen is created by the UI renderer module, which can be activated
         // after the world client, so look it up lazily instead of caching it in init().
-        if (!debug_screen) debug_screen = parent->application->get_subapp_ptr<DebugScreen>();
+        if (!debug_screen) debug_screen = parent->application->find<DebugScreen>();
         if (!debug_screen) return;
 
         const auto& stats = client->stats;
@@ -61,7 +61,7 @@ struct WorldClientDebugImpl : WorldClient::Module {
         }
 
         size_t mesh_count = 0;
-        if (auto* meshes = client->find_mod<WorldMeshHandler>()) {
+        if (auto* meshes = client->find<WorldMeshHandler>()) {
             shared_lock lock(meshes->chunk_meshes_mutex);
             mesh_count = meshes->chunk_meshes.size();
         }
@@ -95,4 +95,4 @@ struct WorldClientDebugImpl : WorldClient::Module {
             // debug_screen->show_at(DebugScreen::Corner::TopLeft, key, value);
         }
     }
-} REGISTER_MOD(WorldClientDebugImpl, WorldClient);
+} REGISTER_CLASS(WorldClientDebugImpl, parent<WorldClient>);

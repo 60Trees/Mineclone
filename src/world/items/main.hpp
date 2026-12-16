@@ -20,7 +20,7 @@
  * @note Extend virtually, e.g `struct MyItem : virtual Item { ... }` to avoid diamond inheritance issues.
  */
 struct ItemRegistry : Registry {
-    tClass;
+    tImplClass(ItemRegistry, Registry);
 
     std::string get_regid() const override { return "minecraft:item"; }
 };
@@ -39,7 +39,7 @@ struct Item : RegEntry {
 };
 
 #define itemDef(classname) \
-    tClass;                \
+    __tClass;              \
     classname(std::string entry_name, RegistryUint entry_id) : Item(std::move(entry_name), entry_id) {}
 
 struct ItemState {

@@ -79,17 +79,17 @@ namespace assets::models {
         std::vector<Element> elements;
     };
 
-    inline nlohmann::json get_json_from_path(triolib::Application* app, std::string_view path) {
+    inline nlohmann::json get_json_from_path(triolib::BaseClass* app, std::string_view path) {
         // Resources are keyed without their whitelisted top-level folder (for example
         // `minecraft/models/block/stone.json`, not `assets/minecraft/...`).
         std::string key(path);
         if (key.starts_with("assets/")) key.erase(0, std::string("assets/").size());
-        return app->getmod<ResourceHandler>().resources.get(key).json();
+        return app->get<ResourceHandler>().resources.get(key).json();
     }
 
     // e.g. minecraft:block/stone
-    block get_block_model_id(triolib::Application* app, std::string_view resid);
+    block get_block_model_id(triolib::BaseClass* app, std::string_view resid);
 
     // e.g. assets/minecraft/models/block/stone.json
-    block get_block_model_path(triolib::Application* app, std::string_view path);
+    block get_block_model_path(triolib::BaseClass* app, std::string_view path);
 }  // namespace assets::models

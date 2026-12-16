@@ -1,23 +1,11 @@
 #include <SDL3/SDL_scancode.h>
 #include <base/controls.hpp>
 
-struct ControlsImpl : virtual Controls {
-    inline static std::string sname() noexcept {
-        static std::string s = __PRETTY_FUNCTION__;
-        constexpr size_t front = 19, back = 9;
-        return s.substr(front, s.size() - front - back);
-    }
-    inline virtual std::string vname() const noexcept override {
-        static std::string s = __PRETTY_FUNCTION__;
-        constexpr size_t front = 20, back = 15;
-        return s.substr(20, s.size() - front - back);
-    }
-    inline ControlsImpl(::triolib::BaseClass* parent, ::Console& console) : BaseClass(parent, console) {
-        this->constructor();
-    }
+struct ControlsImpl : Controls {
+    tImplClass(ControlsImpl, Controls);
 
     void init() override {
-        input_handler = parent->get<InputHandler>();
+        input_handler = &parent->get<InputHandler>();
 
         controls["forward"] = std::make_unique<KbPushCtl>(*input_handler, SDL_SCANCODE_W);
         controls["backward"] = std::make_unique<KbPushCtl>(*input_handler, SDL_SCANCODE_S);
@@ -37,4 +25,4 @@ struct ControlsImpl : virtual Controls {
         for (auto& [_, control] : controls) control->update();
     }
     void quit() override {}
-} REGISTER_CLASS(ControlsImpl, parent<triolib::BaseApp>);
+} REGISTER_CLASS(ControlsImpl, impl<Controls>, parent<triolib::BaseApp>);
