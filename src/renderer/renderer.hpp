@@ -10,8 +10,8 @@ struct BaseRenderer;
 
 /// The main renderer class. It is a subapp
 /// that owns the SDL window
-struct MainRenderer : triolib::SubApp {
-    tClass;
+struct MainRenderer : triolib::BaseClass {
+    tImplClass(MainRenderer, triolib::BaseClass);
     SDL_Window* window = nullptr;
 
     virtual const glm::vec<2, int>& window_size() const = 0;
@@ -28,8 +28,8 @@ struct MainRenderer : triolib::SubApp {
 
 /// Override this class to implement a renderer.
 /// E.g for ui, ingame stuff, etc.
-struct BaseRenderer : triolib::BaseClass, triolib::Ordered<BaseRenderer> {
-    tClass;
+struct BaseRenderer : triolib::BaseClass {
+    tImplClass(BaseRenderer, triolib::BaseClass);
     MainRenderer* renderer = nullptr;
     BaseRendererModule* _parent_module = nullptr;
 };
@@ -37,8 +37,8 @@ struct BaseRenderer : triolib::BaseClass, triolib::Ordered<BaseRenderer> {
 /// Use this class to add a \ref BaseRenderer
 /// to the \ref MainRenderer . It is a module
 /// that is added to the \ref MainRenderer 's module list.
-struct BaseRendererModule : triolib::Module {
-    tClass;
+struct BaseRendererModule : triolib::BaseClass {
+    tImplClass(BaseRendererModule, triolib::BaseClass);
     MainRenderer* renderer = nullptr;
     void init() final override {
         tassert(parent);

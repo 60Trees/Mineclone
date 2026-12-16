@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL_scancode.h>
 #include <base/input_handler.hpp>
+#include "triolib.hpp"
 
 struct Control {
     virtual std::string vname() const { return typeid(*this).name(); }
@@ -13,7 +14,7 @@ struct Control {
 };
 
 struct PushCtl : Control {
-    tClass;
+    __tClass;
     float threshold = 0.5f;
     PushCtl(InputHandler& input_handler, float threshold = 0.5f) : Control(input_handler), threshold(threshold) {}
 
@@ -23,7 +24,7 @@ struct PushCtl : Control {
 };
 
 struct ToggleCtl : Control {
-    tClass;
+    __tClass;
     ToggleCtl(InputHandler& input_handler, uint toggle_amount, uint default_amount = 0)
         : Control(input_handler), toggle_amount(toggle_amount), toggle_count(default_amount) {}
     // toggle_count % toggle_amount to get the current state
@@ -39,7 +40,7 @@ struct ToggleCtl : Control {
 };
 
 struct KbToggleCtl : ToggleCtl {
-    tClass;
+    __tClass;
     KbToggleCtl(InputHandler& input_handler, SDL_Scancode scancode, uint default_amount = 0, uint toggle_amount = 2)
         : scancode(scancode), ToggleCtl(input_handler, toggle_amount, default_amount) {}
     SDL_Scancode scancode;
@@ -49,7 +50,7 @@ struct KbToggleCtl : ToggleCtl {
 };
 
 struct KbPushCtl : PushCtl {
-    tClass;
+    __tClass;
     SDL_Scancode scancode;
     KbPushCtl(InputHandler& input_handler, SDL_Scancode scancode, float threshold = 0.5f)
         : PushCtl(input_handler, threshold), scancode(scancode) {}
@@ -58,7 +59,7 @@ struct KbPushCtl : PushCtl {
 };
 
 struct MousePushCtl : PushCtl {
-    tClass;
+    __tClass;
     float sensitivity = 1.0f;
     enum Direction { UP, DOWN, LEFT, RIGHT } direction;
     MousePushCtl(InputHandler& input_handler, Direction direction, float sensitivity = 1.0f)
@@ -81,7 +82,7 @@ struct MousePushCtl : PushCtl {
 };
 
 struct MouseScrollCtl : PushCtl {
-    tClass;
+    __tClass;
     float sensitivity = 1.0f;
     enum Direction { UP, DOWN } direction;
     MouseScrollCtl(InputHandler& input_handler, Direction direction, float sensitivity = 1.0f)
@@ -99,8 +100,8 @@ struct MouseScrollCtl : PushCtl {
     }
 };
 
-struct Controls : triolib::AppModule {
-    tClass;
+struct Controls : virtual triolib::BaseClass {
+    tImplClass(Controls, triolib::BaseClass);
 
     std::map<std::string, std::unique_ptr<Control>> controls;
 
@@ -112,7 +113,7 @@ struct Controls : triolib::AppModule {
     }
 
     template <typename T>
-    inline T& get(const std::string& name) {
+    inline T& getctl(const std::string& name) {
         Control& ctl = (*this)[name];
         T* ptr = dynamic_cast<T*>(&ctl);
         if (!ptr) {

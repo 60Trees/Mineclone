@@ -3,14 +3,18 @@
  * @version 1.0.0
  */
 
-#include <SDL3/SDL_main.h>
-#include <opengl.hpp>
 #include <triolib.hpp>
-#include <cmrc/cmrc.hpp>
+#include <exception>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
 #ifdef __EMSCRIPTEN__
 #    include <emscripten.h>
 #endif
 
+#include <cmrc/cmrc.hpp>
 CMRC_DECLARE(assets);
 
 extern "C" const char* mc_client_location();
@@ -21,27 +25,18 @@ std::string_view load_asset(const std::string& path) {
     return {file.begin(), file.size()};
 }
 
-#define try_smth(task, taskname, onerr)                                                                            \
-    try {                                                                                                          \
-        task;                                                                                                      \
-    } catch (std::exception & e) {                                                                                 \
-        main_err << "Error " << get_dynamic_name<std::exception>(e) << " while " << taskname << ":\n" << e.what(); \
-        {                                                                                                          \
-            onerr;                                                                                                 \
-        }                                                                                                          \
-        main_err << "Goodbye ): (throwing on exit)";                                                               \
-        throw;                                                                                                     \
-    }
-
 bool before_main = true;
 std::vector<std::string> args = {};
 std::vector<std::function<void()>> run_on_main = {};
 
 int main(int argc, char** argv) {
+    [[assume(1 + 1 == 2)]];  // for fun (:
     before_main = false;
     for (auto& func : run_on_main) func();
 
     args = std::vector<std::string>(argv + 1, argv + argc);
+
+    std::string app_to_run = "Mineclone";
 
     if (!args.empty()) {
         if (args[0] == "--version") {
@@ -49,61 +44,98 @@ int main(int argc, char** argv) {
             return 0;
         }
         std::string printval = "Args: ";
-        for (const auto& arg : args) printval += "\n" + arg;
+        for (size_t i = 0; i < args.size(); i++) {
+            printval += "\n" + args[i];
+            if (args[i] == "--app" && args.size() > i + 1) {
+                app_to_run = args[i + 1];
+                printval += " (app to run):";
+            }
+        }
         console.log << printval;
     }
 
     using namespace triolib;
-    using namespace std;
 
     auto main_err = console.title(RED "  MAIN", console.err);
     auto main_out = console.title(GREEN "  MAIN", console.log);
 
-    unique_ptr<Application> app = nullptr;
+    BaseClassPtr app = nullptr;
+    bool failed = false;
 
-    auto loop = [&] {
-#ifdef __EMSCRIPTEN__
-        // <AI>
-        emscripten_set_main_loop_arg(
-            [](void* userdata) {
-                auto* app_ptr = static_cast<Application*>(userdata);
-                if (app_ptr->done) {
-                    emscripten_cancel_main_loop();
-                    return;
-                }
-                app_ptr->loop();
-            },
-            app.get(), 0 /* let the browser drive fps via rAF */, 1 /* simulate infinite loop */
-        );
-        // </AI>
-#else
-        while (!app->done) app->loop();
-#endif
+    // Logs the error, runs the app's error function, then discards the app.
+    // If the error function throws, that is logged too. Either way we carry on towards `return 0`.
+    auto on_error = [&](const std::exception& e, char stage, const char* what) {
+        main_err << "Error " << get_dynamic_name(e) << " while " << what << ":\n" << e.what();
+        failed = true;
+        if (!app) return;  // nothing was constructed, so there is nothing to clean up
+
+        try {
+            app->error_cleanup(e, stage);
+        } catch (const std::exception& e2) {
+            main_err << "Error " << get_dynamic_name(e2) << " while running error_cleanup:\n" << e2.what();
+        } catch (...) {
+            main_err << "Unknown error while running error_cleanup";
+        }
+        app.reset();
     };
 
-    auto deconstruct = [&] {
-        main_out << "Deconstructing";
-        try_smth(app = nullptr, "deconstructing", {});
+    // Runs `fn`. Returns false if it threw (after on_error has handled it).
+    auto guarded = [&](char stage, const char* what, auto&& fn) -> bool {
+        try {
+            fn();
+            return true;
+        } catch (const std::exception& e) {
+            on_error(e, stage, what);
+        } catch (...) {
+            on_error(std::runtime_error("non-standard exception"), stage, what);
+        }
+        return false;
     };
 
-    auto quit = [&] {
-        main_out << "Quitting";
-        try_smth(app->quit(), "quitting", { deconstruct(); });
-        deconstruct();
-    };
-
+    // `i`nit, `l`oop and `q`uit match the stage chars documented on error_cleanup.
+    // Construction has no stage char, and when it fails there is no object to clean up anyway.
     main_out << "Constructing";
-    try_smth(app = create_application(), "constructing", { quit(); });
-
-    try_smth(app->add_all_mods(), "adding mods", { quit(); });
+    if (!guarded('i', "constructing", [&] { app = construct_class(app_to_run); })) return 0;
 
     main_out << "Initializing";
-    try_smth(app->init(), "initializing", { quit(); });
+    if (!guarded('i', "initializing", [&] { app->init(); })) return 0;
 
     main_out << "Looping";
-    try_smth(loop(), "looping", { quit(); });
 
-    quit();
-    main_out << "Goodbye (:";
+    // One iteration. Returns false when the loop should stop (done, or it threw).
+    auto step = [&]() -> bool {
+        if (app->done) return false;
+        return guarded('l', "looping", [&] { app->loop(); });
+    };
+
+    auto finish = [&] {
+        if (!failed) {
+            main_out << "Quitting";
+            guarded('q', "quitting", [&] { app->quit(); });
+        }
+        if (app) {
+            main_out << "Deconstructing";
+            app.reset();
+        }
+        main_out << (failed ? "Goodbye ):" : "Goodbye (:");
+    };
+
+#ifdef __EMSCRIPTEN__
+    // simulate_infinite_loop = 1 means main never returns, so shutdown has to happen inside the callback.
+    static std::function<void()> tick;
+    tick = [&] {
+        if (step()) return;
+        emscripten_cancel_main_loop();
+        finish();
+        emscripten_force_exit(0);
+    };
+    emscripten_set_main_loop_arg([](void* userdata) { (*static_cast<std::function<void()>*>(userdata))(); }, &tick,
+        0 /* let the browser drive fps via rAF */, 1 /* simulate infinite loop */);
+    return 0;  // not reached
+#else
+    while (step()) {
+    }
+    finish();
     return 0;
+#endif
 }

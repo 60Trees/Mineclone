@@ -22,14 +22,13 @@ extern "C" const char* mc_client_version();
 using namespace triolib;
 using namespace std;
 
-struct Game : Application {
-    tClass;
-    Game() { name = "Mineclone"; }
+struct Game : triolib::BaseApp {
+    tImplClass(Game, triolib::BaseApp);
     /// Needs GlRenderer to be loaded first
     void load_resources() {
-        auto& rh = getmod<ResourceHandler>();
-        auto& renderer = get_subapp<MainRenderer>();
-        auto& fps = getmod<FpsHandler>();
+        auto& rh = get<ResourceHandler>();
+        auto& renderer = get<MainRenderer>();
+        auto& fps = get<FpsHandler>();
 
         rh.whitelist.clear();
         rh.whitelist.insert("data");
@@ -76,26 +75,25 @@ struct Game : Application {
     }
 
     void init() override {
-        Application::init();
+        triolib::BaseApp::init();
 
-        load_subapp<MainRenderer>();
-        load_subapp<RegistryList>();
+        load<MainRenderer>();
+        load<RegistryList>();
 
         load_resources();
 
-        load_subapp<WorldServer>();
-        load_subapp<ThreadPool>();
-        load_subapp<WorldClient>();
+        load<WorldServer>();
+        load<ThreadPool>();
+        load<WorldClient>();
     }
 
     void quit() override {
         // Stop the worker threads before tearing down the world modules. Their work items
         // remove themselves from the pool on destruction, and doing that while the pool
         // is still busy can make shutdown wait for a long time.
-        if (auto* pool = get_subapp_ptr<ThreadPool>()) pool->shutdown();
-        Application::quit();
+        if (auto* pool = get<ThreadPool>()) pool->shutdown();
+        triolib::BaseApp::quit();
     }
 
     bool has_finished_loading = false;
-    void loop() override { Application::loop(); }
 } REGISTER_APP(Game);

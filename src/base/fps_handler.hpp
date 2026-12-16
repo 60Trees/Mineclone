@@ -12,11 +12,8 @@
  * will be evaluated every tick and multiplied with the current
  * deltaTime.
  */
-struct SpeedMultiplier : triolib::AppModule {
-    tClass;
-    void init() override {}
-    void loop() override {}
-    void quit() override {}
+struct SpeedMultiplier : triolib::BaseClass {
+    tImplClass(SpeedMultiplier, triolib::BaseClass);
     /**
      * @returns double This function will get set to 1
      * if it is infinity or NaN and will be run through
@@ -25,8 +22,8 @@ struct SpeedMultiplier : triolib::AppModule {
     virtual double getmultiplier() = 0;
 };
 
-struct FpsHandler : triolib::AppModule {
-    tClass;
+struct FpsHandler : triolib::BaseClass {
+    tImplClass(FpsHandler, triolib::BaseClass);
     /// How many seconds elapsed since the previous frame
     double dt = 0;
     /// How many milliseconds elapsed since the previous frame
@@ -35,5 +32,5 @@ struct FpsHandler : triolib::AppModule {
     double seconds = 0;
     /// How many milliseconds since the start
     uint64_t ticks = 0;
-    bool order_loop_does_go_before(const triolib::AppModule*) const override { return true; }
+    bool order_loop_goes_before(const triolib::BaseClass*) const override { return true; }
 };

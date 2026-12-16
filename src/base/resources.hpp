@@ -20,8 +20,8 @@ CMRC_DECLARE(assets);
 /// sounds, etc. Can load the from a bunch of sources, from
 /// zips on the filesystem to embedded files or from stuff
 /// loaded in RAM already.
-struct ResourceHandler : triolib::AppModule {
-    tClass;
+struct ResourceHandler : triolib::BaseClass {
+    tImplClass(ResourceHandler, triolib::BaseClass);
 
     /// @brief Formats an identifier.
     /// @param id The identifier to format. For example: "minecraft:stone"
@@ -42,7 +42,7 @@ struct ResourceHandler : triolib::AppModule {
 
     virtual void start_loading() = 0;
 
-    bool order_init_does_go_after(const triolib::AppModule*) const override { return true; }
+    bool order_init_goes_after(const triolib::BaseClass*) const override { return true; }
 
     void init() override {}
     void loop() override {}

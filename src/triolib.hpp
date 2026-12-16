@@ -1,66 +1,23 @@
 #pragma once
 
 #include <map>
-#include <chrono>
 #include <memory>
-#include <ranges>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <typeinfo>
-#include <utility>
-#include <vector>
+#include <functional>
+#include <mutex>
+#include <set>
+#include <shared_mutex>
 #include <logger.hpp>
+#include <cxxabi.h>
+#include <string_view>
 
-#include <string>
-#include <typeinfo>
-#include <cstdlib>
-#include <nlohmann/json.hpp>
+extern struct Console {
+    bool enabled;
+    logger::Logger log, info, warn, err, debug;
 
-#if defined(__GNUC__) || defined(__clang__)
-#    include <cxxabi.h>
-#endif
-
-template <typename T>
-inline std::string get_dynamic_name(const T& e) {
-    const char* name = typeid(e).name();
-
-#if defined(__GNUC__) || defined(__clang__)
-    int status = 0;
-    char* demangled = abi::__cxa_demangle(name, nullptr, nullptr, &status);
-
-    if (status == 0 && demangled) {
-        std::string result(demangled);
-        std::free(demangled);
-        return result;
-    }
-#endif
-
-    return name;
-}
-
-#ifdef __EMSCRIPTEN__
-using uint = unsigned int;  // emscripten doesn't have `uint`
-#endif
-
-extern bool before_main;
-extern std::vector<std::string> args;
-extern std::vector<std::function<void()>> run_on_main;
-std::string_view load_asset(const std::string& path);
-
-enum BuildType : unsigned char {
-    Debug = BUILD_TYPE_DEBUG,
-    RelWithDebInfo = BUILD_TYPE_RELWITHDEBINFO,
-    MinSizeRel = BUILD_TYPE_MINSIZEREL,
-    Release = BUILD_TYPE_RELEASE,
-};
-constexpr static BuildType build_type = static_cast<BuildType>(BUILD_TYPE);
-
-std::string prettify_json(
-    const nlohmann::json& j, int indent = 4, int line_limit = -1, int chars_for_single_line_object = 30);
-
-#define debug_only if constexpr (::build_type == ::Debug)
+    static logger::Logger title(std::string_view title, const logger::Logger& extends_off);
+    static logger::Logger title(std::string_view title);
+    static logger::Logger generate_from_ostream(std::ostream& ostream);
+} console;
 
 #define __tClass                                                 \
     /**                                                          \
@@ -80,227 +37,274 @@ std::string prettify_json(
         return s.substr(20, s.size() - front - back);            \
     }
 
-#define __tImplClass(parent) \
-    inline static std::string sname() noexcept { return parent::sname(); }
-
-#define tClass \
-    public:    \
-    __tClass
-
-#define tImplClass(parent) __tImplClass(parent) public:
+#define tImplClass(className, parentName)                                                  \
+    __tClass;                                                                              \
+    inline className(BaseClass* parent, Console& console, bool default_constructor = true) \
+        : parentName(parent, console, default_constructor) {}
+#define tImplClassConstructor(className, parentName, hasDefaultConstructor)                                 \
+    __tClass;                                                                                               \
+    inline className(BaseClass* parent, Console& console, bool default_constructor = hasDefaultConstructor) \
+        : parentName(parent, console) {                                                                     \
+        if (default_constructor) className::constructor();                                                  \
+    }                                                                                                       \
+    void constructor() /* Continue after macro, e.g `tImplClassConstructor(...) { ... }` */
 
 namespace triolib {
-    struct TriolibError : std::invalid_argument {
-        using std::invalid_argument::invalid_argument;
-    };
-
-    struct DoesNotExist : TriolibError {
-        using TriolibError::TriolibError;
-    };
-
-    struct WrongType : TriolibError {
-        using TriolibError::TriolibError;
-    };
-
-    /// @brief Base class for all triolib objects
-    struct BaseClass {
-        virtual ~BaseClass() = default;
-        virtual void init() = 0;
-        virtual void loop() = 0;
-        virtual void quit() = 0;
-        /**
-         * Virtual name
-         */
-        inline virtual std::string vname() const noexcept { return get_dynamic_name<BaseClass>(*this); }
-    };
-
-    struct SubApp;
-    struct Application;
-
-    /// @brief Allows ordering of classes. Useful for deciding which module should be initialized first, or which module
-    /// should be looped first.
     template <typename T>
-    struct Ordered {
-        virtual bool order_init_does_go_before(const T* other) const { return false; }
-        virtual bool order_init_does_go_after(const T* other) const { return false; }
-        virtual bool order_loop_does_go_before(const T* other) const { return false; }
-        virtual bool order_loop_does_go_after(const T* other) const { return false; }
-        virtual double init_order_priority() const { return 0.0; }
-        virtual double loop_order_priority() const { return 0.0; }
-    };
+    inline std::string get_dynamic_name(const T& e) {
+        const char* name = typeid(e).name();
 
-    /// @brief Main module class. Each module needs a parent SubApp
-    struct Module : BaseClass, Ordered<Module> {
-        tClass;
-        SubApp* parent = nullptr;
-    };
+#if defined(__GNUC__) || defined(__clang__)
+        int status = 0;
+        char* demangled = abi::__cxa_demangle(name, nullptr, nullptr, &status);
 
-    /// @brief Main application mod class. Each AppMod needs a parent Application
-    struct AppModule : BaseClass, Ordered<AppModule> {
-        tClass;
-        Application* parent = nullptr;
-    };
-
-    using AppModFactory = std::unique_ptr<AppModule> (*)();
-    using ModFactory = std::unique_ptr<Module> (*)();
-    using ModPredicate = bool (*)(SubApp*);
-    using SubAppFactory = std::unique_ptr<SubApp> (*)();
-    using NamedSubAppFactory = std::pair<std::string, SubAppFactory>;
-    using ApplicationFactory = std::unique_ptr<Application> (*)();
-
-    void register_application(ApplicationFactory);
-    void register_appmod(AppModFactory);
-    void register_subapp(std::string, SubAppFactory);
-    void register_mod(ModFactory, ModPredicate);
-    std::unique_ptr<Application> create_application();
-
-    template <typename T>
-        requires std::is_base_of_v<Application, T>
-    void register_application() {
-        register_application([]() -> std::unique_ptr<Application> { return std::make_unique<T>(); });
-    }
-
-    template <typename T>
-        requires std::is_base_of_v<AppModule, T>
-    void register_appmod() {
-        register_appmod([]() -> std::unique_ptr<AppModule> { return std::make_unique<T>(); });
-    }
-
-    template <typename T>
-        requires std::is_base_of_v<SubApp, T>
-    void register_subapp() {
-        register_subapp(T::sname(), []() -> std::unique_ptr<SubApp> { return std::make_unique<T>(); });
-    }
-
-    template <typename T, typename Parent>
-        requires std::is_base_of_v<Module, T> && std::is_base_of_v<SubApp, Parent>
-    void register_mod() {
-        register_mod([]() -> std::unique_ptr<Module> { return std::make_unique<T>(); },
-            [](SubApp* candidate) { return dynamic_cast<Parent*>(candidate) != nullptr; });
-    }
-
-    /// @brief Main subapp class. Each subapp needs a parent Application
-    /// @note Running `SubApp::init()`, `SubApp::loop()` or `SubApp::quit()` will handle all SubApp mods.
-    struct SubApp : BaseClass {
-        tClass;
-        Application* application = nullptr;
-        std::vector<std::unique_ptr<Module>> mods;
-        std::vector<Module*> init_mod_order;
-        std::vector<Module*> loop_mod_order;
-        bool added_all_mods = false;
-
-        void init() override {
-            load_all_mods();
-            for (auto* mod : init_mod_order) mod->init();
-        }
-        void loop() override {
-            for (auto* mod : loop_mod_order) mod->loop();
-        }
-        void quit() override {
-            for (auto* mod : init_mod_order | std::views::reverse) mod->quit();
-        }
-
-        void create_all_mods();
-        void load_all_mods();
-        void add_all_mods() { load_all_mods(); }
-
-        template <typename T>
-        T& getmod() {
-            if (auto* result = find_mod<T>()) return *result;
-            throw DoesNotExist("SubApp module does not exist: " + std::string(typeid(T).name()));
-        }
-        template <typename T>
-        T* find_mod() {
-            static_assert(std::is_base_of_v<Module, T>, "T must derive from Module");
-            create_all_mods();
-            for (auto& mod : mods)
-                if (auto* result = dynamic_cast<T*>(mod.get())) return result;
-            return nullptr;
-        }
-    };
-
-    /// @brief Main application class. The big code that runs everything.
-    /// @note Running `Application::init()`, `Application::loop()` or `Application::quit()` will handle all Application
-    /// mods.
-    struct Application : BaseClass {
-        tClass;
-
-        std::string name;
-        bool done = false;
-        std::vector<std::unique_ptr<AppModule>> mods;
-        std::map<std::string, std::unique_ptr<SubApp>> subapps;
-        bool added_all_mods = false;
-        std::vector<AppModule*> init_mod_order;
-        std::vector<AppModule*> loop_mod_order;
-
-        void init() override;
-        void loop() override;
-        void quit() override;
-
-        void create_all_mods();
-        void load_all_mods();
-        void add_all_mods() { load_all_mods(); }
-        SubApp& load_subapp(std::string_view name);
-        template <typename T>
-        T& load_subapp() {
-            return static_cast<T&>(load_subapp(T::sname()));
-        }
-        SubApp& get_subapp(std::string_view name);
-        template <typename T>
-        T& get_subapp() {
-            return static_cast<T&>(get_subapp(T::sname()));
-        }
-        template <typename T>
-        T* get_subapp_ptr() {
-            const auto it = subapps.find(T::sname());
-            if (it == subapps.end() || !it->second) return nullptr;
-            return dynamic_cast<T*>(it->second.get());
-        }
-
-        template <typename T>
-        T* get_subapp_ptr(const std::string& subappname) {
-            const auto it = subapps.find(subappname);
-            if (it == subapps.end() || !it->second) return nullptr;
-            return dynamic_cast<T*>(it->second.get());
-        }
-        template <typename T>
-        T& get_subapp(const std::string& subappname) {
-            SubApp* subapp = get_subapp_ptr<T>(subappname);
-            if (!subapp) throw DoesNotExist("Application subapp does not exist: " + subappname);
-            T* retval = dynamic_cast<T*>(subapp);
-            if (!retval)
-                throw WrongType("Application subapp " + subappname + " (of type " + subapp->vname() +
-                                ") is not of type " + T::sname());
-            return *retval;
-        }
-
-        void unload_subapp(std::string_view name);
-        template <typename T>
-        void unload_subapp() {
-            unload_subapp(T::sname());
-        }
-
-        template <typename T>
-        T& getmod() {
-            if (auto* result = find_mod<T>()) return *result;
-            throw std::logic_error("Application module does not exist: " + std::string(typeid(T).name()));
-        }
-        template <typename T>
-        T* find_mod() {
-            static_assert(std::is_base_of_v<AppModule, T>, "T must derive from AppModule");
-            create_all_mods();
-            for (auto& mod : mods)
-                if (auto* result = dynamic_cast<T*>(mod.get())) return result;
-            return nullptr;
-        }
-        template <typename T>
-        std::vector<T*> get_mods() {
-            create_all_mods();
-            std::vector<T*> result;
-            for (auto& mod : mods)
-                if (auto* value = dynamic_cast<T*>(mod.get())) result.push_back(value);
+        if (status == 0 && demangled) {
+            std::string result(demangled);
+            std::free(demangled);
             return result;
         }
+#endif
+
+        return name;
+    }
+
+    template <typename T>
+    inline std::string get_dynamic_name(const T* e) {
+        return get_dynamic_name(*e);
+    }
+
+    struct BaseClass;
+
+    using BaseClassPtr = std::shared_ptr<BaseClass>;
+
+    std::map<std::string, BaseClassPtr> construct_children_for(std::string_view parent_name);
+    BaseClassPtr construct_class(std::string_view class_name);
+    Console& get_console(std::string_view class_name);
+
+    using BaseClassConstructor = std::function<BaseClassPtr(BaseClass*, Console&)>;
+
+    /// @brief Registers a class with the Triolib system.
+    /// @param parent If the class has a parent, then every time the parent is constructed, the child will
+    /// be constructed as well. If the parent is not specified, then it will have to be manually loaded,
+    /// initialized, looped and quit.
+    /// @note Must be called before the main class is constructed
+    struct BaseClassRegistrar {
+        /// @brief The name of the class it implements.
+        /// Usually, an abstract class (e.g DebugScreen) will have multiple implementations (e.g
+        /// DebugScreenImpl1, DebugScreenImpl2) that all have the same impl_name, DebugScreen. This is so
+        /// that other code can ask for a DebugScreen and get one, regardless of which implementation is
+        /// used.
+        /// @note Can be blank to mean that it is a standalone class that is not an implementation of any
+        /// other class.
+        std::string impl_name;
+        BaseClassConstructor constructor;
+        double constructor_priority = 0.0;
+        std::vector<BaseClassRegistrar*> children;
+    };
+
+    extern std::map<std::string, BaseClassRegistrar> class_registry;
+
+    void register_class(std::string_view name, BaseClassConstructor constructor, std::string_view parent_name = "");
+    void register_class_impl(std::string_view name, BaseClassConstructor constructor, std::string_view impl_name,
+        std::string_view parent_name = "", double priority = 1.0);
+
+    // <AI>
+    namespace opts {
+        template <typename T>
+        struct Parent {};
+        template <typename T>
+        struct Impl {};
+        struct Priority {
+            double value;
+        };
+
+        template <typename T>
+        inline constexpr Parent<T> parent{};
+        template <typename T>
+        inline constexpr Impl<T> impl{};
+        inline constexpr Priority priority(double v) { return {v}; }
+    }  // namespace opts
+
+    namespace detail {
+        struct RegisterOptions {
+            std::string parent;
+            std::string impl;
+            double priority = 1.0;
+        };
+
+        template <typename T>
+        void apply_option(RegisterOptions& o, opts::Parent<T>) {
+            o.parent = T::sname();
+        }
+        template <typename T>
+        void apply_option(RegisterOptions& o, opts::Impl<T>) {
+            o.impl = T::sname();
+        }
+        inline void apply_option(RegisterOptions& o, opts::Priority p) { o.priority = p.value; }
+
+        template <typename T>
+        inline constexpr bool is_parent_v = false;
+        template <typename T>
+        inline constexpr bool is_parent_v<opts::Parent<T>> = true;
+        template <typename T>
+        inline constexpr bool is_impl_v = false;
+        template <typename T>
+        inline constexpr bool is_impl_v<opts::Impl<T>> = true;
+        template <typename T>
+        inline constexpr bool is_priority_v = std::is_same_v<T, opts::Priority>;
+    }  // namespace detail
+
+    template <typename T, typename... Opts>
+    void register_class_with(Opts... opts) {
+        constexpr int parents = (0 + ... + detail::is_parent_v<Opts>);
+        constexpr int impls = (0 + ... + detail::is_impl_v<Opts>);
+        constexpr int priorities = (0 + ... + detail::is_priority_v<Opts>);
+
+        static_assert(parents + impls > 0,
+            "REGISTER_CLASS needs impl<...>, parent<...>, or both. "
+            "A class that does neither is a main class: use REGISTER_APP instead.");
+        static_assert(parents <= 1, "REGISTER_CLASS: at most one parent<...>");
+        static_assert(impls <= 1, "REGISTER_CLASS: at most one impl<...>");
+        static_assert(priorities <= 1, "REGISTER_CLASS: at most one priority(...)");
+        static_assert(priorities == 0 || impls == 1, "REGISTER_CLASS: priority(...) only applies to impl<...>");
+
+        detail::RegisterOptions o;
+        (detail::apply_option(o, opts), ...);
+
+        BaseClassConstructor ctor = [](BaseClass* p, Console& c) -> BaseClassPtr { return std::make_shared<T>(p, c); };
+
+        if (impls == 0)
+            register_class(T::sname(), ctor, o.parent);  // riding a parent only
+        else
+            register_class_impl(T::sname(), ctor, o.impl, o.parent, o.priority);
+    }
+
+#define REGISTER_CLASS(classname, ...)                          \
+    ;                                                           \
+    run_before_main {                                           \
+        using namespace ::triolib::opts;                        \
+        ::triolib::register_class_with<classname>(__VA_ARGS__); \
+    }
+    namespace detail {
+        template <typename T>
+        BaseClassConstructor make_constructor() {
+            static_assert(std::is_base_of_v<BaseClass, T>, "Registered classes must derive from triolib::BaseClass");
+            static_assert(std::is_constructible_v<T, BaseClass*, Console&>,
+                "Registered classes need a constructor taking (BaseClass* parent, Console& console)");
+            return [](BaseClass* p, Console& c) -> BaseClassPtr { return std::make_shared<T>(p, c); };
+        }
+    }  // namespace detail
+
+    /// Registers a main class: not an implementation of anything and not riding a parent.
+    /// It is never constructed automatically; whoever owns it calls construct_class(T::sname())
+    /// and drives init / loop / quit by hand.
+    template <typename T>
+    void register_main() {
+        register_class(T::sname(), detail::make_constructor<T>());
+    }
+
+#define REGISTER_APP(classname) \
+    ;                           \
+    run_before_main { ::triolib::register_main<classname>(); }
+    // </AI>
+
+    struct bad_registrar : public std::logic_error {
+        using std::logic_error::logic_error;
+    };
+
+    /**
+     * @brief The central, base Triolib class.
+     */
+    class BaseClass {
+        // TODO: Spam shared_mutexes everywhere. Too lazy to do it myself.
+        public:
+        virtual ~BaseClass() = default;
+        virtual std::string vname() const noexcept = 0;
+
+        inline BaseClass(BaseClass* parent, Console& console, bool default_constructor = true)
+            : parent(parent), console(console) {
+            if (default_constructor) BaseClass::constructor();
+        }
+
+        /// @brief The parent of this class.
+        BaseClass* parent;
+        Console& console;
+
+        /// @brief Runs on construction
+        void constructor();
+
+        template <typename T>
+        inline T& as() {
+            return dynamic_cast<T&>(*this);
+        }
+        inline BaseClass& get(std::string_view name) {
+            if (classes.contains(name.data())) return *classes.at(name.data());
+            throw std::out_of_range("No class with name " + std::string(name) + " found in " + vname() + ". ): ");
+        }
+        template <typename T>
+        inline T& get(std::string_view name = T::sname()) {
+            return dynamic_cast<T&>(get(name));
+        }
+
+        virtual double order_priority() const { return 0.0; }
+        virtual bool order_init_goes_before(const BaseClass*) const { return false; }
+        virtual bool order_init_goes_after(const BaseClass*) const { return false; }
+        virtual double order_init_priority() const { return order_priority(); }
+        virtual bool order_loop_goes_before(const BaseClass*) const { return false; }
+        virtual bool order_loop_goes_after(const BaseClass*) const { return false; }
+        virtual double order_loop_priority() const { return order_priority(); }
+
+        /// @brief Initializes the class.
+        virtual void init();
+        /// @brief Loops the class.
+        virtual void loop();
+        /// @brief Quits the class.
+        virtual void quit();
+
+        bool done = false;
+
+        /// @brief Called when an error is thrown during init / loop / quit.
+        /// @param e The exception that was thrown.
+        /// @param stage The stage in which the error was thrown. `'i'` for init, `'l'` for loop, `'q'` for
+        /// quit.
+        /// @note After called, this class will be removed from the class map and probably deconstructed
+        /// (shared ptr).
+        virtual void error_cleanup(const std::exception& e, char stage) noexcept {}
+
+        std::map<std::string, BaseClassPtr> classes;
+
+        protected:
+        /// @brief Loads a class by name into the `classes` map.
+        /// @note If the
+        BaseClass& load(std::string_view name);
+        template <typename T>
+        inline T& load() {
+            BaseClass* ptr = &load(T::sname());
+            if (!ptr) throw std::runtime_error("Failed to load class " + T::sname() + " in " + vname());
+            if (!dynamic_cast<T*>(ptr))
+                throw bad_registrar(vname() + " failed to load class:\n" + ptr->vname() + " is not a " + T::sname() +
+                                    ", even though it was registered as one. You should probably go fix that");
+            return dynamic_cast<T&>(*ptr);
+        }
+
+        /// @brief Removes a child class from the `classes` map and the internal ordering of the auto
+        /// classes.
+        void remove_child(std::string_view name);
+
+        inline void run_constructor() {
+            if (constructed) return;
+            this->constructor();
+            constructed = true;
+        }
+
+        private:
+        std::vector<BaseClass*> init_order;
+        std::vector<BaseClass*> loop_order;
+        bool constructed = false;
+    };
+
+    struct BaseApp : BaseClass {
+        tImplClass(BaseApp, BaseClass);
     };
 
     namespace detail {
@@ -321,22 +325,6 @@ namespace triolib {
      * @note DO NOT RUN IN A HEADER FILE.               \
      */                                                 \
     static ::triolib::detail::RunBeforeMain _concat(__RUN_BEFORE_MAIN, __COUNTER__) = ::triolib::detail::FuncAdd{} + []
-#define REGISTER_APP(classname) \
-    ;                           \
-    run_before_main { ::triolib::register_application<classname>(); }
-#define REGISTER_APPMOD(classname) \
-    ;                              \
-    run_before_main { ::triolib::register_appmod<classname>(); }
-#define REGISTER_SUBAPP(classname) \
-    ;                              \
-    run_before_main { ::triolib::register_subapp<classname>(); }
-#define TRIOLIB_REGISTER_MOD_1(classname) REGISTER_APPMOD(classname)
-#define TRIOLIB_REGISTER_MOD_2(classname, parent) \
-    ;                                             \
-    run_before_main { ::triolib::register_mod<classname, parent>(); }
-#define TRIOLIB_REGISTER_MOD_SELECT(_1, _2, NAME, ...) NAME
-#define REGISTER_MOD(...) \
-    TRIOLIB_REGISTER_MOD_SELECT(__VA_ARGS__, TRIOLIB_REGISTER_MOD_2, TRIOLIB_REGISTER_MOD_1)(__VA_ARGS__)
 
 #define tassert(to_check)                                                                \
     do {                                                                                 \
@@ -491,12 +479,3 @@ namespace triolib {
             * `std::lock_guard __(some_mutex); std::lock_guard __(other_mutex);` without names clashing             \
             */                                                                                                      \
     _concat(_concat(_unique_name_, __COUNTER__), __LINE__)
-
-extern struct Console {
-    bool enabled;
-    logger::Logger log, info, warn, err, debug;
-
-    static logger::Logger title(std::string_view title, const logger::Logger& extends_off);
-    static logger::Logger title(std::string_view title);
-    static logger::Logger generate_from_ostream(std::ostream& ostream);
-} console;

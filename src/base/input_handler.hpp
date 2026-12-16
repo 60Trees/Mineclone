@@ -48,8 +48,8 @@ struct InputState {
     }
 };
 
-struct EventDigester : triolib::AppModule {
-    tClass;
+struct EventDigester : triolib::BaseClass {
+    tImplClass(EventDigester, triolib::BaseClass);
 
     void init() override {}
     void loop() override {}
@@ -58,8 +58,8 @@ struct EventDigester : triolib::AppModule {
     virtual void digest(SDL_Event& e) = 0;
 };
 
-struct InputHandler : triolib::AppModule {
-    tClass;
+struct InputHandler : triolib::BaseClass {
+    tImplClass(InputHandler, triolib::BaseClass);
 
     bool mouse_fps_style = true;
     struct {
